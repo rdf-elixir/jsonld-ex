@@ -23,6 +23,15 @@ defmodule JSON.LD.Decoder do
     with {:ok, json_ld_object} <- parse_json(content) do
       {:ok, to_rdf(json_ld_object, opts)}
     end
+  rescue
+    error in JSON.LD.Error -> {:error, error}
+  end
+
+  # Overrides the default, which re-raises the error rescued in decode/2 with a stack
+  # trace starting there instead of at the algorithm step that raised it.
+  @impl RDF.Serialization.Decoder
+  def decode!(content, opts \\ []) do
+    content |> parse_json!() |> to_rdf(opts)
   end
 
   @spec to_rdf(JSON.LD.input(), Options.t() | Enum.t()) :: Dataset.t() | Graph.t()

@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](http://semver.org/) and
 
 Elixir versions < 1.16 are no longer supported.
 
+### Fixed
+
+- Fixed `JSON.LD.read_string/2`, `JSON.LD.read_file/2` and `JSON.LD.Decoder.decode/2`
+  raising JSON-LD processing errors instead of returning them as `{:error, %JSON.LD.Error{}}`
+
 [Compare v1.0.1...HEAD](https://github.com/rdf-elixir/jsonld-ex/compare/v1.0.1...HEAD)
 
 

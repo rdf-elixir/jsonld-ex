@@ -1007,6 +1007,86 @@ defmodule JSON.LD.DecoderTest do
     end
   end
 
+  describe "processing errors" do
+    %{
+      "invalid local context" => {
+        ~s({"@context": 1, "@id": "http://example.com/a"}),
+        JSON.LD.Error.invalid_local_context(1)
+      },
+      "invalid @id value" => {
+        ~s({"@id": 1}),
+        JSON.LD.Error.invalid_id_value(1)
+      },
+      "invalid type value" => {
+        ~s({"@id": "http://example.com/a", "@type": 1}),
+        JSON.LD.Error.invalid_type_value(1)
+      }
+    }
+    |> Enum.each(fn {title, data} ->
+      @tag data: data
+      test "#{title} is returned as error", %{data: {input, error}} do
+        assert JSON.LD.Decoder.decode(input) == {:error, error}
+        assert JSON.LD.read_string(input) == {:error, error}
+      end
+    end)
+
+    @tag :tmp_dir
+    test "reading a file returns the error", %{tmp_dir: tmp_dir} do
+      file = Path.join(tmp_dir, "invalid.jsonld")
+      File.write!(file, ~s({"@id": 1}))
+
+      assert JSON.LD.read_file(file) == {:error, JSON.LD.Error.invalid_id_value(1)}
+    end
+
+    @tag :tmp_dir
+    test "the bang variants raise the error", %{tmp_dir: tmp_dir} do
+      input = ~s({"@context": {"@version": 2}})
+      file = Path.join(tmp_dir, "invalid.jsonld")
+      File.write!(file, input)
+
+      assert_raise_json_ld_error "invalid @version value",
+                                 "2 is not a valid @version value",
+                                 fn ->
+                                   JSON.LD.Decoder.decode!(input)
+                                 end
+
+      assert_raise_json_ld_error "invalid @version value",
+                                 "2 is not a valid @version value",
+                                 fn ->
+                                   JSON.LD.read_string!(input)
+                                 end
+
+      assert_raise_json_ld_error "invalid @version value",
+                                 "2 is not a valid @version value",
+                                 fn ->
+                                   JSON.LD.read_file!(file)
+                                 end
+    end
+
+    test "a failed remote context is returned as error" do
+      bypass = Bypass.open()
+
+      Bypass.expect_once(bypass, "GET", "/context", fn conn ->
+        Plug.Conn.resp(conn, 404, "Not Found")
+      end)
+
+      context_url = "http://localhost:#{bypass.port}/context"
+
+      input = ~s({
+        "@context": "#{context_url}",
+        "@id": "http://example.com/a",
+        "http://example.com/p": 1
+      })
+
+      assert JSON.LD.read_string(input) ==
+               {:error,
+                JSON.LD.Error.loading_remote_context_failed(
+                  context_url,
+                  "loading document failed: HTTP request failed with status 404"
+                )}
+    end
+  end
+
   describe "advanced features" do
     %{
       "number syntax (decimal)" => {
