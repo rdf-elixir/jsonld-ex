@@ -36,9 +36,9 @@ defmodule JSON.LD.Decoder do
 
   @spec to_rdf(JSON.LD.input(), Options.t() | Enum.t()) :: Dataset.t() | Graph.t()
   def to_rdf(input, options \\ %Options{}) do
-    {:ok, node_id_map} = NodeIdentifierMap.start_link()
-
     options = Options.new(options)
+
+    {:ok, node_id_map} = NodeIdentifierMap.start_link()
 
     try do
       input

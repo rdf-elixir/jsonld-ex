@@ -1007,6 +1007,16 @@ defmodule JSON.LD.DecoderTest do
     end
   end
 
+  describe "to_rdf/2 with invalid options" do
+    test "an invalid option does not leave a node identifier map behind" do
+      {:links, links} = Process.info(self(), :links)
+
+      catch_error(JSON.LD.to_rdf(%{}, base: 42))
+
+      assert Process.info(self(), :links) == {:links, links}
+    end
+  end
+
   describe "processing errors" do
     %{
       "invalid local context" => {
