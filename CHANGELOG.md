@@ -13,6 +13,10 @@ Elixir versions < 1.16 are no longer supported.
 
 - Fixed `JSON.LD.read_string/2`, `JSON.LD.read_file/2` and `JSON.LD.Decoder.decode/2`
   raising JSON-LD processing errors instead of returning them as `{:error, %JSON.LD.Error{}}`
+- Fixed `JSON.LD.expand/2`, `JSON.LD.compact/3`, `JSON.LD.flatten/3` and
+  `JSON.LD.DocumentLoader.RemoteDocument.load/3` passing the raw HTTP client error through
+  instead of a `JSON.LD.Error` with code `loading document failed` when a remote document
+  could not be retrieved
 
 [Compare v1.0.1...HEAD](https://github.com/rdf-elixir/jsonld-ex/compare/v1.0.1...HEAD)
 

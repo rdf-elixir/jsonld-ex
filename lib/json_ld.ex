@@ -104,10 +104,7 @@ defmodule JSON.LD do
     do: iri |> IRI.to_string() |> expand(options, processor_options)
 
   defp expand(url, options, processor_options) when is_binary(url) do
-    case DocumentLoader.load(url, processor_options) do
-      {:ok, document} -> expand(document, options, processor_options)
-      {:error, error} -> raise error
-    end
+    url |> load_document(processor_options) |> expand(options, processor_options)
   end
 
   defp expand(%RemoteDocument{} = document, options, processor_options) do
@@ -127,6 +124,24 @@ defmodule JSON.LD do
     processor_options
     |> Context.new()
     |> expand(input, options, processor_options)
+  end
+
+  defp load_document(url, processor_options) do
+    case DocumentLoader.load(url, processor_options) do
+      {:ok, document} ->
+        document
+
+      {:error, %JSON.LD.Error{} = error} ->
+        raise error
+
+      {:error, %{__exception__: true} = exception} ->
+        raise JSON.LD.Error.loading_document_failed(
+                "Could not load #{url}: #{Exception.message(exception)}"
+              )
+
+      {:error, reason} ->
+        raise JSON.LD.Error.loading_document_failed("Could not load #{url}: #{inspect(reason)}")
+    end
   end
 
   defp expand(active_context, input, options, processor_options) do
@@ -196,10 +211,7 @@ defmodule JSON.LD do
 
   # 3)
   defp compact(url, context, options, processor_options) when is_binary(url) do
-    case DocumentLoader.load(url, processor_options) do
-      {:ok, document} -> compact(document, context, options, processor_options)
-      {:error, error} -> raise error
-    end
+    url |> load_document(processor_options) |> compact(context, options, processor_options)
   end
 
   defp compact(input, context, _opts, popts) do
@@ -271,10 +283,7 @@ defmodule JSON.LD do
 
   # 3)
   defp flatten(url, context, options, processor_options) when is_binary(url) do
-    case DocumentLoader.load(url, processor_options) do
-      {:ok, document} -> flatten(document, context, options, processor_options)
-      {:error, error} -> raise error
-    end
+    url |> load_document(processor_options) |> flatten(context, options, processor_options)
   end
 
   defp flatten(input, context, _options, processor_options) do

@@ -2957,6 +2957,17 @@ defmodule JSON.LD.CompactionTest do
       end
     end
 
+    test "fails on an unreachable remote document" do
+      bypass = Bypass.open()
+      Bypass.down(bypass)
+
+      url = "http://localhost:#{bypass.port}/document.jsonld"
+
+      assert_raise_json_ld_error "loading document failed",
+                                 "HTTP request failed: :econnrefused",
+                                 fn -> JSON.LD.compact(url, %{}) end
+    end
+
     test "compacts a document with remote context" do
       bypass = Bypass.open()
 

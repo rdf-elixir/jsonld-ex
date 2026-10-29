@@ -859,5 +859,15 @@ defmodule JSON.LD.FlatteningTest do
                                  "HTTP request failed with status 404",
                                  fn -> JSON.LD.flatten(url) end
     end
+
+    test "handles an unreachable remote document", %{bypass: bypass} do
+      Bypass.down(bypass)
+
+      url = "http://localhost:#{bypass.port}/document.jsonld"
+
+      assert_raise_json_ld_error "loading document failed",
+                                 "HTTP request failed: :econnrefused",
+                                 fn -> JSON.LD.flatten(url) end
+    end
   end
 end

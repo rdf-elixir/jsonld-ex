@@ -2635,6 +2635,26 @@ defmodule JSON.LD.ExpansionTest do
                                  fn -> JSON.LD.expand(url) end
     end
 
+    test "handles a refused connection", %{bypass: bypass} do
+      Bypass.down(bypass)
+
+      url = "http://localhost:#{bypass.port}/unreachable.jsonld"
+
+      assert_raise_json_ld_error "loading document failed",
+                                 "HTTP request failed: :econnrefused",
+                                 fn -> JSON.LD.expand(url) end
+    end
+
+    test "handles a document loader error that is not an exception" do
+      assert_raise_json_ld_error "loading document failed",
+                                 "Could not load http://example.com/unknown: :invalid_url",
+                                 fn ->
+                                   JSON.LD.expand("http://example.com/unknown",
+                                     document_loader: JSON.LD.DocumentLoader.Test
+                                   )
+                                 end
+    end
+
     test "expands a remote document with base IRI", %{bypass: bypass} do
       Bypass.expect_once(bypass, "GET", "/example.jsonld", fn conn ->
         conn

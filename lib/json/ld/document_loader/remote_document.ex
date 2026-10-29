@@ -153,12 +153,19 @@ defmodule JSON.LD.DocumentLoader.RemoteDocument do
 
   # 2)
   def http_get(http_client, url, options) do
-    options.request_profile
-    |> build_headers()
-    |> http_client.client(url, options)
-    |> Tesla.get(url)
+    client = options.request_profile |> build_headers() |> http_client.client(url, options)
+
+    case Tesla.get(client, url) do
+      {:ok, env} ->
+        {:ok, env}
+
+      {:error, reason} ->
+        {:error, JSON.LD.Error.loading_document_failed("HTTP request failed: #{inspect(reason)}")}
+    end
   rescue
-    e -> {:error, JSON.LD.Error.loading_document_failed("HTTP request failed: #{inspect(e)}")}
+    e ->
+      {:error,
+       JSON.LD.Error.loading_document_failed("HTTP request failed: #{Exception.message(e)}")}
   end
 
   defp build_headers(request_profile) do

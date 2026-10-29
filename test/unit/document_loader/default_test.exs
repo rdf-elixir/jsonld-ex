@@ -479,4 +479,19 @@ defmodule JSON.LD.DocumentLoader.DefaultTest do
                 content_type: "application/ld+json"
               }}
   end
+
+  test "returns a JSON-LD error when the request fails" do
+    bypass = Bypass.open()
+    Bypass.down(bypass)
+
+    url = "http://localhost:#{bypass.port}/test-context"
+    error = JSON.LD.Error.loading_document_failed("HTTP request failed: :econnrefused")
+
+    assert JSON.LD.DocumentLoader.Default.load(url) == {:error, error}
+
+    raised =
+      assert_raise JSON.LD.Error, fn -> JSON.LD.DocumentLoader.RemoteDocument.load!(url) end
+
+    assert raised == error
+  end
 end
