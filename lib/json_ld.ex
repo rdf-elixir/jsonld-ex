@@ -120,10 +120,25 @@ defmodule JSON.LD do
     )
   end
 
-  defp expand(input, options, processor_options) do
+  defp expand(input, options, processor_options),
+    do: expand_parsed(input, options, processor_options)
+
+  # The input of `expand/2` takes a string for the IRI of a document to retrieve, as the
+  # API specifies. A parsed document, however, can itself be a string: a free-floating
+  # scalar, which the expansion algorithm drops (step 4.1). Callers holding a parsed
+  # document, like the decoder, use this entry point to bypass the input dispatch.
+  @doc false
+  @spec expand_parsed(map | list | String.t() | number | boolean | nil, Options.convertible()) ::
+          [map]
+  def expand_parsed(document, options \\ []) do
+    {processor_options, options} = Options.extract(options)
+    expand_parsed(document, options, processor_options)
+  end
+
+  defp expand_parsed(document, options, processor_options) do
     processor_options
     |> Context.new()
-    |> expand(input, options, processor_options)
+    |> expand(document, options, processor_options)
   end
 
   defp load_document(url, processor_options) do

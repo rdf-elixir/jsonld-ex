@@ -17,6 +17,9 @@ Elixir versions < 1.16 are no longer supported.
   `JSON.LD.DocumentLoader.RemoteDocument.load/3` passing the raw HTTP client error through
   instead of a `JSON.LD.Error` with code `loading document failed` when a remote document
   could not be retrieved
+- Fixed `JSON.LD.read_string/2`, `JSON.LD.read_file/2` and `JSON.LD.Decoder.decode/2`
+  fetching a document consisting of a single JSON string as if it were the IRI of a remote
+  document instead of dropping it as a free-floating scalar
 
 [Compare v1.0.1...HEAD](https://github.com/rdf-elixir/jsonld-ex/compare/v1.0.1...HEAD)
 

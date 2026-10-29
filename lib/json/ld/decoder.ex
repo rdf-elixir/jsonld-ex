@@ -21,7 +21,7 @@ defmodule JSON.LD.Decoder do
   @spec decode(String.t(), keyword) :: {:ok, Dataset.t() | Graph.t()} | {:error, any}
   def decode(content, opts \\ []) do
     with {:ok, json_ld_object} <- parse_json(content) do
-      {:ok, to_rdf(json_ld_object, opts)}
+      {:ok, parsed_to_rdf(json_ld_object, opts)}
     end
   rescue
     error in JSON.LD.Error -> {:error, error}
@@ -31,18 +31,33 @@ defmodule JSON.LD.Decoder do
   # trace starting there instead of at the algorithm step that raised it.
   @impl RDF.Serialization.Decoder
   def decode!(content, opts \\ []) do
-    content |> parse_json!() |> to_rdf(opts)
+    content |> parse_json!() |> parsed_to_rdf(opts)
   end
 
   @spec to_rdf(JSON.LD.input(), Options.t() | Enum.t()) :: Dataset.t() | Graph.t()
   def to_rdf(input, options \\ %Options{}) do
     options = Options.new(options)
 
+    input
+    |> JSON.LD.expand(%{options | ordered: false})
+    |> expanded_to_rdf(options)
+  end
+
+  # The parsed JSON text bypasses the input dispatch of `JSON.LD.expand/2`, which would
+  # take a document consisting of a string for the IRI of a remote document.
+  defp parsed_to_rdf(json_ld_object, options) do
+    options = Options.new(options)
+
+    json_ld_object
+    |> JSON.LD.expand_parsed(%{options | ordered: false})
+    |> expanded_to_rdf(options)
+  end
+
+  defp expanded_to_rdf(expanded, options) do
     {:ok, node_id_map} = NodeIdentifierMap.start_link()
 
     try do
-      input
-      |> JSON.LD.expand(%{options | ordered: false})
+      expanded
       |> JSON.LD.node_map(node_id_map)
       |> do_to_rdf(node_id_map, options)
     after

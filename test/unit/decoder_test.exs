@@ -7,6 +7,38 @@ defmodule JSON.LD.DecoderTest do
     assert JSON.LD.Decoder.decode!("{}") == Dataset.new()
   end
 
+  describe "scalar documents" do
+    # A document consisting of a scalar is a free-floating scalar, which the expansion
+    # algorithm drops (step 4.1), leaving nothing to deserialize.
+    %{
+      "a string" => ~s("foo"),
+      "a number" => "42",
+      "a boolean" => "true",
+      "null" => "null"
+    }
+    |> Enum.each(fn {title, input} ->
+      @tag input: input
+      test "#{title} is deserialized to an empty dataset", %{input: input} do
+        assert JSON.LD.Decoder.decode(input) == {:ok, Dataset.new()}
+        assert JSON.LD.Decoder.decode!(input) == Dataset.new()
+      end
+    end)
+
+    test "a string is not dereferenced as the IRI of a remote document" do
+      # Without an expectation, Bypass fails the test on exit when a request arrives.
+      bypass = Bypass.open()
+      input = ~s("http://localhost:#{bypass.port}/doc")
+
+      assert JSON.LD.Decoder.decode(input) == {:ok, Dataset.new()}
+      assert JSON.LD.read_string(input) == {:ok, Dataset.new()}
+    end
+
+    test "a string that is not a retrievable IRI returns without raising" do
+      assert JSON.LD.read_string(~s("http://localhost:1/doc")) == {:ok, Dataset.new()}
+      assert JSON.LD.read_string(~s("x")) == {:ok, Dataset.new()}
+    end
+  end
+
   describe "unnamed nodes" do
     %{
       "no @id" => {
@@ -980,6 +1012,17 @@ defmodule JSON.LD.DecoderTest do
 
       assert JSON.LD.to_rdf("http://localhost:#{bypass.port}/test-doc") ==
                expected_dataset
+    end
+
+    test "a remote document consisting of a string is dropped, not dereferenced again",
+         %{bypass: bypass} do
+      Bypass.expect_once(bypass, "GET", "/doc", fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("content-type", "application/ld+json")
+        |> Plug.Conn.resp(200, ~s("http://localhost:#{bypass.port}/other"))
+      end)
+
+      assert JSON.LD.to_rdf("http://localhost:#{bypass.port}/doc") == Dataset.new()
     end
 
     test "fails when remote document cannot be loaded", %{bypass: bypass} do
