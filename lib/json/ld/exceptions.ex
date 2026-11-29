@@ -12,6 +12,13 @@ defmodule JSON.LD.Error do
   end
 
   @doc """
+  In safe mode (`safe: true`), data would have been dropped without an error.
+  """
+  def safe_mode(message) do
+    exception(code: "safe mode", message: message)
+  end
+
+  @doc """
   Two properties which expand to the same keyword have been detected.
   This might occur if a keyword and an alias thereof are used at the same time.
   """

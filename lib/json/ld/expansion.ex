@@ -741,6 +741,12 @@ defmodule JSON.LD.Expansion do
               end
             end
           else
+            # dropped, as the spec says, except in safe mode
+            lossy(
+              "Property #{inspect(key)} does not expand to an IRI and is dropped, with its value",
+              processor_options
+            )
+
             {result, nests}
           end
         end

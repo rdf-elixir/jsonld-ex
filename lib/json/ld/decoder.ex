@@ -72,6 +72,8 @@ defmodule JSON.LD.Decoder do
       # 1.1)
       if graph_name != "@default" and not well_formed_iri?(graph_name) and
            not blank_node_id?(graph_name) do
+        # each drop below is the spec's, except in safe mode
+        lossy("Graph #{inspect(graph_name)} is not a valid IRI and is dropped", options)
         dataset
       else
         # 1.3)
@@ -81,6 +83,7 @@ defmodule JSON.LD.Decoder do
           |> Enum.reduce(Graph.new(), fn {subject, node}, rdf_graph ->
             # 1.3.1)
             if not well_formed_iri?(subject) and not blank_node_id?(subject) do
+              lossy("Node #{inspect(subject)} is not a valid IRI and is dropped", options)
               rdf_graph
             else
               # 1.3.2)
@@ -92,6 +95,13 @@ defmodule JSON.LD.Decoder do
                   property == "@type" ->
                     if subject = node_to_rdf(subject) do
                       objects = values |> Enum.map(&node_to_rdf/1) |> Enum.reject(&is_nil/1)
+
+                      if length(objects) < length(values),
+                        do:
+                          lossy(
+                            "A type of #{inspect(subject)} is not a valid IRI and is dropped",
+                            options
+                          )
 
                       Graph.add(rdf_graph, {subject, NS.RDF.type(), objects})
                     else
@@ -108,6 +118,7 @@ defmodule JSON.LD.Decoder do
 
                   # 1.3.2.4)
                   not well_formed_iri?(property) ->
+                    lossy("Property #{inspect(property)} is not a valid IRI and is dropped", options)
                     rdf_graph
 
                   # 1.3.2.5)
@@ -115,6 +126,11 @@ defmodule JSON.LD.Decoder do
                     Enum.reduce(values, rdf_graph, fn item, rdf_graph ->
                       case object_to_rdf(item, node_id_map, options) do
                         {_list_triples, nil} ->
+                          lossy(
+                            "A value of #{inspect(property)} on #{inspect(subject)} is not valid and is dropped",
+                            options
+                          )
+
                           rdf_graph
 
                         {list_triples, object} ->

@@ -25,6 +25,8 @@ defmodule JSON.LD.Options do
         config :json_ld,
           warn: :log  # or any other valid warning option, except :default
 
+  - `:safe` - When set to `true`, processing fails with a `JSON.LD.Error` (code `"safe mode"`) wherever the algorithms would otherwise drop data without an error: a property that does not expand to an IRI, or a node, type, property, value or graph name that is not a valid IRI when converting to RDF. Default `false`, the lossy behaviour of the specification. Meant for applications such as digital signatures, where the RDF that comes out must stand for all of the document that went in (as `safe` in jsonld.js).
+
   ## Limitations
 
   The `:produce_generalized_rdf` option is currently not supported due to lack of Generalized RDF
@@ -71,7 +73,8 @@ defmodule JSON.LD.Options do
           produce_generalized_rdf: boolean,
           processing_mode: String.t(),
           lowercase_language: boolean,
-          warn: warn_method()
+          warn: warn_method(),
+          safe: boolean
         }
 
   @type convertible :: t | keyword | Enum.t()
@@ -92,7 +95,8 @@ defmodule JSON.LD.Options do
             produce_generalized_rdf: true,
             processing_mode: "json-ld-1.1",
             lowercase_language: true,
-            warn: :default
+            warn: :default,
+            safe: false
 
   def warn_default, do: Application.get_env(:json_ld, :warn, :log)
 

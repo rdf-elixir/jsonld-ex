@@ -139,6 +139,10 @@ defmodule JSON.LD.Utils do
   def maybe_sort_by(enum, true, fun), do: Enum.sort_by(enum, fun)
   def maybe_sort_by(enum, false, _fun), do: enum
 
+  @doc "Where the algorithms drop data without an error: raises in safe mode (`safe: true`), else does nothing, as the specification says."
+  def lossy(message, %JSON.LD.Options{safe: true}), do: raise(JSON.LD.Error.safe_mode(message))
+  def lossy(_message, _options), do: :ok
+
   def warn(message, %JSON.LD.Options{warn: method}), do: warn(message, method)
   def warn(message, :default), do: warn(message, JSON.LD.Options.warn_default())
   def warn(message, :log), do: warn(message, &Logger.warning/1)
