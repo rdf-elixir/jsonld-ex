@@ -344,6 +344,30 @@ defmodule JSON.LD.DecoderTest do
     end)
   end
 
+  describe "language tags that are not well-formed" do
+    # Step 7 of the Object to RDF Conversion drops the value object, before step 13 builds
+    # a literal with a base direction from the tag.
+    test "the value is dropped" do
+      input =
+        ~s({"http://example.org/label": {"@value": "foo", "@language": "en> <http://example.org/x"}})
+
+      assert JSON.LD.Decoder.decode!(input, warn: :ignore) == Dataset.new()
+    end
+
+    [nil, "i18n-datatype", "compound-literal"]
+    |> Enum.each(fn rdf_direction ->
+      @tag rdf_direction: rdf_direction
+      test "the value with a base direction is dropped with rdf_direction: #{inspect(rdf_direction)}",
+           %{rdf_direction: rdf_direction} do
+        input =
+          ~s({"http://example.org/label": {"@value": "foo", "@language": "en> <http://example.org/x", "@direction": "rtl"}})
+
+        assert JSON.LD.Decoder.decode!(input, rdf_direction: rdf_direction, warn: :ignore) ==
+                 Dataset.new()
+      end
+    end)
+  end
+
   describe "literals" do
     %{
       "plain literal" => {

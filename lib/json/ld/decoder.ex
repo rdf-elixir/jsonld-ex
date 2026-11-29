@@ -186,7 +186,7 @@ defmodule JSON.LD.Decoder do
           {nil, datatype}
 
         # 7)
-        Map.has_key?(item, "@language") and not relative_iri?(item["@language"]) ->
+        Map.has_key?(item, "@language") and not valid_language?(item["@language"]) ->
           {nil, datatype}
 
         # 8)
@@ -283,12 +283,7 @@ defmodule JSON.LD.Decoder do
 
       # 14)
       language = item["@language"] ->
-        {
-          [],
-          if(valid_language?(language),
-            do: Literal.new(value, language: language, canonicalize: true)
-          )
-        }
+        {[], Literal.new(value, language: language, canonicalize: true)}
 
       true ->
         {[], Literal.new(value, datatype: datatype, canonicalize: true)}

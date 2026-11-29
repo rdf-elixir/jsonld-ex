@@ -20,6 +20,9 @@ Elixir versions < 1.16 are no longer supported.
 - Fixed `JSON.LD.read_string/2`, `JSON.LD.read_file/2` and `JSON.LD.Decoder.decode/2`
   fetching a document consisting of a single JSON string as if it were the IRI of a remote
   document instead of dropping it as a free-floating scalar
+- Fixed `JSON.LD.to_rdf/2` and the reader functions writing a language tag that is not
+  well-formed into the datatype IRI or compound literal of a value with `@direction` when
+  the `:rdf_direction` option is set, instead of dropping the value
 
 [Compare v1.0.1...HEAD](https://github.com/rdf-elixir/jsonld-ex/compare/v1.0.1...HEAD)
 
