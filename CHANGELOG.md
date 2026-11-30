@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](http://semver.org/) and
 
 Elixir versions < 1.16 are no longer supported.
 
+### Added
+
+- Added the `:safe` option, which makes processing fail with a `JSON.LD.Error` with code
+  `safe mode` wherever the algorithms would otherwise drop data of the input without an error
+
 ### Fixed
 
 - Fixed `JSON.LD.read_string/2`, `JSON.LD.read_file/2` and `JSON.LD.Decoder.decode/2`

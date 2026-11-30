@@ -3,6 +3,10 @@ defmodule JSON.LD.Error do
   The base exception for all JSON-LD errors.
 
   See <https://w3c.github.io/json-ld-api/#jsonlderror>
+
+  The `:code` is one of the error codes of the specification, or `"safe mode"` for the
+  errors of the `:safe` option (see `JSON.LD.Options`), which is not part of the
+  specification.
   """
   @enforce_keys [:code, :message]
   defexception [:code, :message]

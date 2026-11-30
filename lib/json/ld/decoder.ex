@@ -57,9 +57,11 @@ defmodule JSON.LD.Decoder do
     {:ok, node_id_map} = NodeIdentifierMap.start_link()
 
     try do
-      expanded
-      |> JSON.LD.node_map(node_id_map)
+      node_map = JSON.LD.node_map(expanded, node_id_map)
+
+      node_map
       |> do_to_rdf(node_id_map, options)
+      |> tap(&report_dropped_nodes(node_map, &1, options))
     after
       NodeIdentifierMap.stop(node_id_map)
     end
@@ -72,7 +74,6 @@ defmodule JSON.LD.Decoder do
       # 1.1)
       if graph_name != "@default" and not well_formed_iri?(graph_name) and
            not blank_node_id?(graph_name) do
-        # each drop below is the spec's, except in safe mode
         lossy("Graph #{inspect(graph_name)} is not a valid IRI and is dropped", options)
         dataset
       else
@@ -93,17 +94,17 @@ defmodule JSON.LD.Decoder do
                 cond do
                   # 1.3.2.1)
                   property == "@type" ->
-                    if subject = node_to_rdf(subject) do
+                    if rdf_subject = node_to_rdf(subject) do
                       objects = values |> Enum.map(&node_to_rdf/1) |> Enum.reject(&is_nil/1)
 
-                      if length(objects) < length(values),
-                        do:
-                          lossy(
-                            "A type of #{inspect(subject)} is not a valid IRI and is dropped",
-                            options
-                          )
+                      if length(objects) < length(values) do
+                        lossy(
+                          "A type of #{inspect(subject)} is not a valid IRI and is dropped",
+                          options
+                        )
+                      end
 
-                      Graph.add(rdf_graph, {subject, NS.RDF.type(), objects})
+                      Graph.add(rdf_graph, {rdf_subject, NS.RDF.type(), objects})
                     else
                       rdf_graph
                     end
@@ -114,11 +115,21 @@ defmodule JSON.LD.Decoder do
 
                   # 1.3.2.3)
                   not options.produce_generalized_rdf and blank_node_id?(property) ->
+                    lossy(
+                      "Property #{inspect(property)} is a blank node and is dropped, " <>
+                        "as the :produce_generalized_rdf option is false",
+                      options
+                    )
+
                     rdf_graph
 
                   # 1.3.2.4)
                   not well_formed_iri?(property) ->
-                    lossy("Property #{inspect(property)} is not a valid IRI and is dropped", options)
+                    lossy(
+                      "Property #{inspect(property)} is not a valid IRI and is dropped",
+                      options
+                    )
+
                     rdf_graph
 
                   # 1.3.2.5)
@@ -153,6 +164,35 @@ defmodule JSON.LD.Decoder do
       end
     end)
   end
+
+  # A node object without properties leaves no statement behind. When nothing refers to it
+  # either, its identifier is dropped, at no particular step of the algorithm.
+  defp report_dropped_nodes(node_map, dataset, %Options{safe: true} = options) do
+    node_map
+    |> Enum.sort_by(fn {graph_name, _} -> graph_name end)
+    |> Enum.each(fn {graph_name, graph} ->
+      rdf_graph = Dataset.graph(dataset, if(graph_name != "@default", do: graph_name))
+
+      resources =
+        (rdf_graph || Graph.new())
+        |> Graph.triples()
+        |> Enum.reduce(MapSet.new(), fn {subject, _, object}, resources ->
+          resources |> MapSet.put(subject) |> MapSet.put(object)
+        end)
+
+      graph
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.each(fn subject ->
+        if not (blank_node_id?(subject) or RDF.iri(subject) in resources or
+                  not is_nil(Dataset.graph(dataset, RDF.iri(subject)))) do
+          lossy("Node #{inspect(subject)} is not part of any statement and is dropped", options)
+        end
+      end)
+    end)
+  end
+
+  defp report_dropped_nodes(_node_map, _dataset, _options), do: :ok
 
   defp well_formed_iri?(iri) do
     valid_uri?(iri)
@@ -297,6 +337,14 @@ defmodule JSON.LD.Decoder do
             {list_triples, literal}
         end
 
+      # Step 13 is skipped without the rdfDirection option, and the base direction with it.
+      options.safe and Map.has_key?(item, "@direction") ->
+        lossy(
+          "The base direction of a value is dropped, as the :rdf_direction option is not set: " <>
+            inspect(item),
+          options
+        )
+
       # 14)
       language = item["@language"] ->
         {[], Literal.new(value, language: language, canonicalize: true)}
@@ -312,6 +360,10 @@ defmodule JSON.LD.Decoder do
       Enum.reduce(list, {[], nil, nil}, fn item, {list_triples, first, last} ->
         case object_to_rdf(item, node_id_map, options) do
           {more_list_triples, object} ->
+            if is_nil(object) do
+              lossy("A list item is not valid and is dropped: #{inspect(item)}", options)
+            end
+
             bnode = RDF.bnode(generate_blank_node_id(node_id_map))
             list_triples = more_list_triples ++ list_triples
             object_triples = if object, do: [{bnode, NS.RDF.first(), object}], else: []

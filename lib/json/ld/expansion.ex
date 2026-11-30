@@ -46,7 +46,9 @@ defmodule JSON.LD.Expansion do
   # 4) If element is a scalar, ...
   defp do_expand(active_context, active_property, element, options, processor_options)
        when is_binary(element) or is_number(element) or is_boolean(element) do
+    # 4.1)
     if active_property in [nil, "@graph"] do
+      lossy("Free-floating scalar #{inspect(element)} is dropped", processor_options)
       nil
     else
       active_context =
@@ -204,6 +206,13 @@ defmodule JSON.LD.Expansion do
 
             # 15.3)
             value == nil or value == [] ->
+              if map_size(result) > 1 do
+                lossy(
+                  "Value object without a value is dropped: #{inspect(result)}",
+                  processor_options
+                )
+              end
+
               nil
 
             # 15.4)
@@ -239,19 +248,40 @@ defmodule JSON.LD.Expansion do
 
     # 18) If result contains only the key @language, set result to null.
     result =
-      if is_map(result) and map_size(result) == 1 and Map.has_key?(result, "@language"),
-        do: nil,
-        else: result
+      if is_map(result) and map_size(result) == 1 and Map.has_key?(result, "@language") do
+        lossy("Object with only @language is dropped: #{inspect(result)}", processor_options)
+        nil
+      else
+        result
+      end
 
     # 19) If active property is null or @graph, drop free-floating values
     # SPEC ISSUE: the "only" in "or contains only the entries @value or @list" in 19.1 had to be ignored
-    if active_property in [nil, "@graph"] and is_map(result) and
-         (Enum.empty?(result) or
-            (Map.has_key?(result, "@value") or Map.has_key?(result, "@list") or
-               (map_size(result) == 1 and Map.has_key?(result, "@id") and
-                  not processor_options.frame_expansion))),
-       do: nil,
-       else: result
+    cond do
+      active_property not in [nil, "@graph"] or not is_map(result) ->
+        result
+
+      # 19.1)
+      Enum.empty?(result) ->
+        nil
+
+      Map.has_key?(result, "@value") or Map.has_key?(result, "@list") ->
+        lossy("Free-floating value is dropped: #{inspect(result)}", processor_options)
+        nil
+
+      # 19.2)
+      map_size(result) == 1 and Map.has_key?(result, "@id") and
+          not processor_options.frame_expansion ->
+        lossy(
+          "Free-floating node object with only @id is dropped: #{inspect(result)}",
+          processor_options
+        )
+
+        nil
+
+      true ->
+        result
+    end
   end
 
   defp expand_object(
@@ -424,6 +454,13 @@ defmodule JSON.LD.Expansion do
                   # 13.4.11)
                   "@list" ->
                     if active_property in [nil, "@graph"] do
+                      if value not in [nil, []] do
+                        lossy(
+                          "Free-floating list is dropped: #{inspect(value)}",
+                          processor_options
+                        )
+                      end
+
                       {:skip, result}
                     else
                       active_context
@@ -499,6 +536,14 @@ defmodule JSON.LD.Expansion do
                     |> List.wrap()
 
                   _ ->
+                    if value not in [nil, []] do
+                      lossy(
+                        "Keyword #{expanded_property} is not processed here and its value is dropped: " <>
+                          inspect(value),
+                        processor_options
+                      )
+                    end
+
                     nil
                 end
 
@@ -561,6 +606,7 @@ defmodule JSON.LD.Expansion do
                         item ->
                           raise JSON.LD.Error.invalid_language_map_value(item)
                       end)
+                      |> map_entry_values(language, key, processor_options)
                     end)
 
                   # 13.8)
@@ -608,6 +654,7 @@ defmodule JSON.LD.Expansion do
                         Keyword.put(options, :from_map, true),
                         processor_options
                       )
+                      |> map_entry_values(index, key, processor_options)
                       # 13.8.3.7)
                       |> Enum.map(fn item ->
                         # 13.8.3.7.1)
@@ -741,7 +788,6 @@ defmodule JSON.LD.Expansion do
               end
             end
           else
-            # dropped, as the spec says, except in safe mode
             lossy(
               "Property #{inspect(key)} does not expand to an IRI and is dropped, with its value",
               processor_options
@@ -804,6 +850,19 @@ defmodule JSON.LD.Expansion do
       end)
     end)
   end
+
+  # The key of an entry of a language, index, id or type map is carried by the values of
+  # the entry. Without a value it leaves no trace.
+  defp map_entry_values([], map_key, key, processor_options) do
+    lossy(
+      "Key #{inspect(map_key)} of the map #{inspect(key)} has no value and is dropped",
+      processor_options
+    )
+
+    []
+  end
+
+  defp map_entry_values(values, _map_key, _key, _processor_options), do: values
 
   @spec validate_set_or_list_object(map) :: true
   defp validate_set_or_list_object(object) when map_size(object) == 1, do: true

@@ -25,7 +25,57 @@ defmodule JSON.LD.Options do
         config :json_ld,
           warn: :log  # or any other valid warning option, except :default
 
-  - `:safe` - When set to `true`, processing fails with a `JSON.LD.Error` (code `"safe mode"`) wherever the algorithms would otherwise drop data without an error: a property that does not expand to an IRI, or a node, type, property, value or graph name that is not a valid IRI when converting to RDF. Default `false`, the lossy behaviour of the specification. Meant for applications such as digital signatures, where the RDF that comes out must stand for all of the document that went in (as `safe` in jsonld.js).
+  - `:safe` - When set to `true`, processing fails with a `JSON.LD.Error` with code
+    `safe mode` wherever the algorithms would otherwise drop data of the input without an
+    error (default: `false`). See the section on safe mode below.
+
+  ## Safe mode
+
+  The JSON-LD algorithms drop what they cannot interpret: a property the context does not
+  define, a node whose identifier is not a valid IRI, a value with a language tag that is
+  not well-formed. The RDF of such a document does not stand for all of the document.
+  This matters wherever the RDF is taken for the document, above all when a digital
+  signature is computed over the canonical form of the RDF: what is added to a signed
+  document in such a place leaves its signature valid.
+
+  With `safe: true` processing fails in these places instead. The option is modelled on
+  the safe mode of jsonld.js, but the checks are not identical.
+
+  The expansion, and with it every function that expands its input, fails on
+
+  - a property that does not expand to an IRI or a keyword
+  - a free-floating value at the top level, in `@graph` or in `@included`: a scalar, a
+    value object, a list or a node object with nothing but an `@id`
+  - a value object without a value but with other entries, and an object with nothing
+    but `@language`
+  - a key of a language, index, id or type map that has no value
+  - the value of a keyword that is not processed in a node object
+
+  The conversion to RDF fails in addition on
+
+  - a node identifier, type, property or graph name that is not a valid IRI, which
+    includes a blank node as property
+  - a value that is not valid, like one with a language tag that is not well-formed, also
+    as an item of a list
+  - a base direction, when `:rdf_direction` is not set
+  - a node identifier that is not part of any statement
+
+  The following are dropped in safe mode too:
+
+  - `null` values, empty arrays and empty objects
+  - `@index` values, such as the keys of an index map
+  - the order of the values of a property and duplicates among them, unless it is a list
+  - the digits of a number beyond the precision of a double
+
+  Give the option to the function that receives the original document. In
+  `doc |> JSON.LD.expand() |> JSON.LD.to_rdf(safe: true)` the expansion has dropped its
+  share already, when the conversion to RDF checks the rest.
+
+  Safe mode asserts that the RDF stands for all of the document, not that the document
+  says what the RDF says. The context is part of the input: one that swaps the definitions
+  of two terms turns a document into a different one with the same RDF. An application
+  that verifies a signature over the RDF should go on with the RDF, or with the result of
+  compacting it with a context of its own, and not with the document as it was received.
 
   ## Limitations
 
@@ -104,19 +154,28 @@ defmodule JSON.LD.Options do
   def new, do: %__MODULE__{}
 
   @spec new(convertible) :: t
-  def new(%__MODULE__{} = options), do: options
+  def new(%__MODULE__{} = options), do: validate!(options)
 
   def new(options) do
     struct(__MODULE__, options)
     |> set_base(options[:base])
+    |> validate!()
   end
 
-  def extract(%__MODULE__{} = options), do: {options, []}
+  def extract(%__MODULE__{} = options), do: {validate!(options), []}
 
   def extract(options) when is_list(options) do
     processor_options = new(options)
     other_options = Keyword.drop(options, Map.keys(processor_options))
     {processor_options, other_options}
+  end
+
+  # Anything but `true` would otherwise switch safe mode off without a word.
+  defp validate!(%__MODULE__{safe: safe} = options) when is_boolean(safe), do: options
+
+  defp validate!(%__MODULE__{safe: safe}) do
+    raise ArgumentError,
+          "Invalid value for the :safe option, expected a boolean: #{inspect(safe)}"
   end
 
   @spec set_base(t, IRI.coercible()) :: t
