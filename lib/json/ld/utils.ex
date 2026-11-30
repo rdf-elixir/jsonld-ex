@@ -139,9 +139,21 @@ defmodule JSON.LD.Utils do
   def maybe_sort_by(enum, true, fun), do: Enum.sort_by(enum, fun)
   def maybe_sort_by(enum, false, _fun), do: enum
 
-  @doc "Where the algorithms drop data without an error: raises in safe mode (`safe: true`), else does nothing, as the specification says."
-  def lossy(message, %JSON.LD.Options{safe: true}), do: raise(JSON.LD.Error.safe_mode(message))
-  def lossy(_message, _options), do: :ok
+  @doc """
+  Marks a place where the algorithms drop data of the input without an error.
+
+  Raises in safe mode (`safe: true`) and does nothing otherwise, as the specification says.
+  A macro, so that the message is built in safe mode only.
+  """
+  defmacro lossy(message, options) do
+    # generated: a call site that has matched on `safe: true` already makes the last clause dead
+    quote generated: true do
+      case unquote(options) do
+        %JSON.LD.Options{safe: true} -> raise JSON.LD.Error.safe_mode(unquote(message))
+        _ -> :ok
+      end
+    end
+  end
 
   def warn(message, %JSON.LD.Options{warn: method}), do: warn(message, method)
   def warn(message, :default), do: warn(message, JSON.LD.Options.warn_default())
