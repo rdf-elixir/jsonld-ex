@@ -74,7 +74,7 @@ defmodule JSON.LD.Decoder do
       # 1.1)
       if graph_name != "@default" and not well_formed_iri?(graph_name) and
            not blank_node_id?(graph_name) do
-        lossy("Graph #{inspect(graph_name)} is not a valid IRI and is dropped", options)
+        lossy(:relative_graph_reference, %{graph: graph_name}, options)
         dataset
       else
         # 1.3)
@@ -84,7 +84,7 @@ defmodule JSON.LD.Decoder do
           |> Enum.reduce(Graph.new(), fn {subject, node}, rdf_graph ->
             # 1.3.1)
             if not well_formed_iri?(subject) and not blank_node_id?(subject) do
-              lossy("Node #{inspect(subject)} is not a valid IRI and is dropped", options)
+              lossy(:relative_subject_reference, %{subject: subject}, options)
               rdf_graph
             else
               # 1.3.2)
@@ -99,7 +99,8 @@ defmodule JSON.LD.Decoder do
 
                       if length(objects) < length(values) do
                         lossy(
-                          "A type of #{inspect(subject)} is not a valid IRI and is dropped",
+                          :relative_type_reference,
+                          %{subject: subject, types: Enum.reject(values, &node_to_rdf/1)},
                           options
                         )
                       end
@@ -116,8 +117,8 @@ defmodule JSON.LD.Decoder do
                   # 1.3.2.3)
                   not options.produce_generalized_rdf and blank_node_id?(property) ->
                     lossy(
-                      "Property #{inspect(property)} is a blank node and is dropped, " <>
-                        "as the :produce_generalized_rdf option is false",
+                      :blank_node_predicate,
+                      %{property: original_identifier(node_id_map, property)},
                       options
                     )
 
@@ -125,10 +126,16 @@ defmodule JSON.LD.Decoder do
 
                   # 1.3.2.4)
                   not well_formed_iri?(property) ->
-                    lossy(
-                      "Property #{inspect(property)} is not a valid IRI and is dropped",
-                      options
-                    )
+                    # Generalized RDF is not supported: a blank node is dropped here at the latest.
+                    if blank_node_id?(property) do
+                      lossy(
+                        :blank_node_predicate,
+                        %{property: original_identifier(node_id_map, property)},
+                        options
+                      )
+                    else
+                      lossy(:relative_predicate_reference, %{property: property}, options)
+                    end
 
                     rdf_graph
 
@@ -138,7 +145,8 @@ defmodule JSON.LD.Decoder do
                       case object_to_rdf(item, node_id_map, options) do
                         {_list_triples, nil} ->
                           lossy(
-                            "A value of #{inspect(property)} on #{inspect(subject)} is not valid and is dropped",
+                            dropped_object_code(item),
+                            %{subject: subject, property: property, value: item},
                             options
                           )
 
@@ -167,8 +175,14 @@ defmodule JSON.LD.Decoder do
 
   # A node object without properties leaves no statement behind. When nothing refers to it
   # either, its identifier is dropped, at no particular step of the algorithm.
-  defp report_dropped_nodes(node_map, dataset, %Options{safe: true} = options) do
+  defp report_dropped_nodes(_node_map, _dataset, %Options{safe: false}), do: :ok
+
+  defp report_dropped_nodes(node_map, dataset, options) do
     node_map
+    # A graph with a name that is not valid is reported in step 1.1, with all of its nodes.
+    |> Enum.filter(fn {graph_name, _} ->
+      graph_name == "@default" or well_formed_iri?(graph_name) or blank_node_id?(graph_name)
+    end)
     |> Enum.sort_by(fn {graph_name, _} -> graph_name end)
     |> Enum.each(fn {graph_name, graph} ->
       rdf_graph = Dataset.graph(dataset, if(graph_name != "@default", do: graph_name))
@@ -184,15 +198,15 @@ defmodule JSON.LD.Decoder do
       |> Map.keys()
       |> Enum.sort()
       |> Enum.each(fn subject ->
-        if not (blank_node_id?(subject) or RDF.iri(subject) in resources or
-                  not is_nil(Dataset.graph(dataset, RDF.iri(subject)))) do
-          lossy("Node #{inspect(subject)} is not part of any statement and is dropped", options)
+        # A node with an identifier that is not valid is reported in step 1.3.1.
+        if not blank_node_id?(subject) and well_formed_iri?(subject) and
+             not (RDF.iri(subject) in resources or
+                    not is_nil(Dataset.graph(dataset, RDF.iri(subject)))) do
+          lossy(:node_without_statement, %{subject: subject}, options)
         end
       end)
     end)
   end
-
-  defp report_dropped_nodes(_node_map, _dataset, _options), do: :ok
 
   defp well_formed_iri?(iri) do
     valid_uri?(iri)
@@ -338,21 +352,29 @@ defmodule JSON.LD.Decoder do
         end
 
       # Step 13 is skipped without the rdfDirection option, and the base direction with it.
-      options.safe and Map.has_key?(item, "@direction") ->
-        lossy(
-          "The base direction of a value is dropped, as the :rdf_direction option is not set: " <>
-            inspect(item),
-          options
-        )
-
-      # 14)
-      language = item["@language"] ->
-        {[], Literal.new(value, language: language, canonicalize: true)}
+      options.safe != false and Map.has_key?(item, "@direction") ->
+        lossy(:rdf_direction_not_set, %{value: item}, options)
+        literal_without_direction(item, value, datatype)
 
       true ->
-        {[], Literal.new(value, datatype: datatype, canonicalize: true)}
+        literal_without_direction(item, value, datatype)
     end
   end
+
+  # 14)
+  defp literal_without_direction(item, value, datatype) do
+    if language = item["@language"] do
+      {[], Literal.new(value, language: language, canonicalize: true)}
+    else
+      {[], Literal.new(value, datatype: datatype, canonicalize: true)}
+    end
+  end
+
+  # The step of object_to_rdf/3 that left the item without an object
+  defp dropped_object_code(%{"@id" => _}), do: :relative_object_reference
+
+  # Step 7 is the only one to get here: the expansion fails on the datatype of step 6.
+  defp dropped_object_code(%{"@value" => _}), do: :invalid_language_value
 
   @spec list_to_rdf([map], pid, Options.t()) :: {[Statement.t()], IRI.t() | BlankNode.t()}
   defp list_to_rdf(list, node_id_map, options) do
@@ -361,7 +383,7 @@ defmodule JSON.LD.Decoder do
         case object_to_rdf(item, node_id_map, options) do
           {more_list_triples, object} ->
             if is_nil(object) do
-              lossy("A list item is not valid and is dropped: #{inspect(item)}", options)
+              lossy(dropped_object_code(item), %{value: item}, options)
             end
 
             bnode = RDF.bnode(generate_blank_node_id(node_id_map))

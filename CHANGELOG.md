@@ -13,6 +13,8 @@ Elixir versions < 1.16 are no longer supported.
 
 - Added the `:safe` option, which makes processing fail with a `JSON.LD.Error` with code
   `safe mode` wherever the algorithms would otherwise drop data of the input without an error
+- Added handler functions as values of the `:safe` option, which are called with a code and
+  the details of the data that is dropped, and which decide whether processing fails
 
 ### Fixed
 

@@ -1,6 +1,8 @@
 defmodule JSON.LD.SafeModeTest do
   use JSON.LD.Case, async: false
 
+  doctest JSON.LD.SafeMode
+
   @context %{
     "name" => "https://example.com/ns#name",
     "extra" => %{"@id" => "https://example.com/ns#extra", "@type" => "@id"},
@@ -15,24 +17,50 @@ defmodule JSON.LD.SafeModeTest do
 
   defp safe_mode_error(message), do: %JSON.LD.Error{code: "safe mode", message: message}
 
-  # Asserts that the lossy default gives `expected` and that safe mode fails instead
-  defp assert_dropped(input, expected, message, opts \\ []) do
-    opts = Keyword.put_new(opts, :warn, :ignore)
+  # Runs `fun` with a handler and returns its result with the drops the handler was called
+  # with, in their order
+  defp handled(fun) do
+    test = self()
+    ref = make_ref()
+    result = fun.(fn code, details -> send(test, {ref, code, details}) end)
 
-    assert JSON.LD.to_rdf(input, opts) == expected
+    {result, received(ref)}
+  end
 
-    assert_raise_json_ld_error "safe mode", message, fn ->
-      JSON.LD.to_rdf(input, Keyword.put(opts, :safe, true))
+  defp received(ref) do
+    receive do
+      {^ref, code, details} -> [{code, details} | received(ref)]
+    after
+      0 -> []
     end
   end
 
+  # Asserts for a document from which `drops` are dropped that
+  # - the lossy default gives `expected`,
+  # - `safe: true` fails on the first of the drops, with `message`, and
+  # - a handler is called with the drops, while the result stays `expected`
+  defp assert_dropped(input, expected, drops, message, opts \\ []) do
+    opts = Keyword.put_new(opts, :warn, :ignore)
+    drops = List.wrap(drops)
+
+    assert JSON.LD.to_rdf(input, opts) == expected
+
+    assert catch_error(JSON.LD.to_rdf(input, Keyword.put(opts, :safe, true))) ==
+             safe_mode_error(message)
+
+    assert handled(&JSON.LD.to_rdf(input, Keyword.put(opts, :safe, &1))) == {expected, drops}
+  end
+
   # The same for the expansion on its own
-  defp assert_dropped_in_expansion(input, expected, message) do
+  defp assert_dropped_in_expansion(input, expected, drops, message) do
+    drops = List.wrap(drops)
+
     assert JSON.LD.expand(input, warn: :ignore) == expected
 
-    assert_raise_json_ld_error "safe mode", message, fn ->
-      JSON.LD.expand(input, warn: :ignore, safe: true)
-    end
+    assert catch_error(JSON.LD.expand(input, warn: :ignore, safe: true)) ==
+             safe_mode_error(message)
+
+    assert handled(&JSON.LD.expand(input, warn: :ignore, safe: &1)) == {expected, drops}
   end
 
   # Adds an entry to the signed document, under a key the context of the altered document
@@ -49,8 +77,8 @@ defmodule JSON.LD.SafeModeTest do
     assert JSON.LD.to_rdf(@signed) == @signed_dataset
   end
 
-  describe "a value of the option that is not a boolean" do
-    @message ~s(Invalid value for the :safe option, expected a boolean: "true")
+  describe "a value of the option that is neither a boolean nor a function of arity 2" do
+    @message ~s(Invalid value for the :safe option, expected a boolean or a function of arity 2: "true")
 
     test "is rejected by the API functions" do
       assert_raise ArgumentError, @message, fn -> JSON.LD.expand(@signed, safe: "true") end
@@ -74,6 +102,71 @@ defmodule JSON.LD.SafeModeTest do
         JSON.LD.expand(@signed, %JSON.LD.Options{safe: "true"})
       end
     end
+
+    test "is rejected as a function of another arity" do
+      assert_raise ArgumentError, ~r/expected a boolean or a function of arity 2/, fn ->
+        JSON.LD.to_rdf(@signed, safe: fn _code -> :ok end)
+      end
+    end
+  end
+
+  describe "a handler" do
+    @added @signed
+           |> Map.put("summary", "added")
+           |> Map.put("_:b", "added")
+           |> Map.put("contentMap", %{"not a language tag" => "added"})
+
+    @invalid_property {:invalid_property, %{property: "summary", expanded_property: "summary"}}
+
+    test "is called with every drop in the order of processing, which goes on" do
+      assert handled(&JSON.LD.to_rdf(@added, safe: &1)) ==
+               {@signed_dataset,
+                [
+                  @invalid_property,
+                  {:blank_node_predicate, %{property: "_:b"}},
+                  {:invalid_language_value,
+                   %{
+                     subject: "https://example.com/a",
+                     property: "https://example.com/ns#content",
+                     value: %{"@value" => "added", "@language" => "not a language tag"}
+                   }}
+                ]}
+    end
+
+    test "is called by all API functions and by the reader functions" do
+      input = Map.put(@signed, "summary", "added")
+
+      for fun <- [
+            &JSON.LD.expand(input, safe: &1),
+            &JSON.LD.compact(input, %{}, safe: &1),
+            &JSON.LD.flatten(input, nil, safe: &1),
+            &JSON.LD.to_rdf(input, safe: &1),
+            &JSON.LD.to_rdf(input, %JSON.LD.Options{safe: &1}),
+            &JSON.LD.read_string(Jason.encode!(input), safe: &1)
+          ] do
+        assert {_result, [@invalid_property]} = handled(fun)
+      end
+    end
+
+    test "delegates to JSON.LD.SafeMode.fail/2 what it does not handle itself" do
+      handler = fn
+        :blank_node_predicate, _details -> :ok
+        code, details -> JSON.LD.SafeMode.fail(code, details)
+      end
+
+      assert JSON.LD.to_rdf(Map.put(@signed, "_:b", "added"), safe: handler) == @signed_dataset
+
+      assert catch_error(JSON.LD.to_rdf(@added, safe: handler)) ==
+               safe_mode_error(
+                 ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
+               )
+    end
+
+    test "ends processing with the exception it raises" do
+      assert_raise RuntimeError, "invalid_property", fn ->
+        JSON.LD.to_rdf(@added, safe: fn code, _details -> raise to_string(code) end)
+      end
+    end
   end
 
   describe "additions to a signed document that leave its RDF unchanged" do
@@ -82,15 +175,26 @@ defmodule JSON.LD.SafeModeTest do
       |> Map.put("summary", "added")
       |> assert_dropped(
         @signed_dataset,
+        {:invalid_property, %{property: "summary", expanded_property: "summary"}},
         ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
       )
     end
 
     test "a node reference that is not a valid IRI" do
+      # The node map has an entry for the node that is referred to, which is dropped too.
       @signed
       |> Map.put("extra", "https://example.com/not a valid iri")
       |> assert_dropped(
         @signed_dataset,
+        [
+          {:relative_object_reference,
+           %{
+             subject: "https://example.com/a",
+             property: "https://example.com/ns#extra",
+             value: %{"@id" => "https://example.com/not a valid iri"}
+           }},
+          {:relative_subject_reference, %{subject: "https://example.com/not a valid iri"}}
+        ],
         ~s(A value of "https://example.com/ns#extra" on "https://example.com/a" is not valid and is dropped)
       )
     end
@@ -100,6 +204,12 @@ defmodule JSON.LD.SafeModeTest do
       |> Map.put("contentMap", %{"not a language tag" => "added"})
       |> assert_dropped(
         @signed_dataset,
+        {:invalid_language_value,
+         %{
+           subject: "https://example.com/a",
+           property: "https://example.com/ns#content",
+           value: %{"@value" => "added", "@language" => "not a language tag"}
+         }},
         ~s(A value of "https://example.com/ns#content" on "https://example.com/a" is not valid and is dropped)
       )
     end
@@ -109,7 +219,11 @@ defmodule JSON.LD.SafeModeTest do
     test "a string under an alias of @graph" do
       "summary"
       |> with_term("@graph", "added")
-      |> assert_dropped(@signed_dataset, ~s(Free-floating scalar "added" is dropped))
+      |> assert_dropped(
+        @signed_dataset,
+        {:free_floating_scalar, %{value: "added"}},
+        ~s(Free-floating scalar "added" is dropped)
+      )
     end
 
     test "a node reference under an alias of @graph" do
@@ -117,6 +231,7 @@ defmodule JSON.LD.SafeModeTest do
       |> with_term("@graph", %{"@id" => "https://example.com/added"})
       |> assert_dropped(
         @signed_dataset,
+        {:free_floating_node, %{value: %{"@id" => "https://example.com/added"}}},
         ~s(Free-floating node object with only @id is dropped: %{"@id" => "https://example.com/added"})
       )
     end
@@ -124,7 +239,11 @@ defmodule JSON.LD.SafeModeTest do
     test "a string under an alias of @included" do
       "summary"
       |> with_term("@included", ["added"])
-      |> assert_dropped(@signed_dataset, ~s(Free-floating scalar "added" is dropped))
+      |> assert_dropped(
+        @signed_dataset,
+        {:free_floating_scalar, %{value: "added"}},
+        ~s(Free-floating scalar "added" is dropped)
+      )
     end
 
     test "a node reference under an alias of @included" do
@@ -132,6 +251,7 @@ defmodule JSON.LD.SafeModeTest do
       |> with_term("@included", [%{"@id" => "https://example.com/added"}])
       |> assert_dropped(
         @signed_dataset,
+        {:free_floating_node, %{value: %{"@id" => "https://example.com/added"}}},
         ~s(Free-floating node object with only @id is dropped: %{"@id" => "https://example.com/added"})
       )
     end
@@ -141,6 +261,7 @@ defmodule JSON.LD.SafeModeTest do
       |> with_term("@graph", %{"@id" => "https://example.com/added", "@type" => []})
       |> assert_dropped(
         @signed_dataset,
+        {:node_without_statement, %{subject: "https://example.com/added"}},
         ~s(Node "https://example.com/added" is not part of any statement and is dropped)
       )
     end
@@ -160,6 +281,7 @@ defmodule JSON.LD.SafeModeTest do
         )
         |> assert_dropped(
           @signed_dataset,
+          {:map_key_without_value, %{key: key, property: "summary"}},
           ~s(Key #{inspect(key)} of the map "summary" has no value and is dropped)
         )
       end
@@ -168,77 +290,108 @@ defmodule JSON.LD.SafeModeTest do
     test "strings under an alias of @list" do
       "summary"
       |> with_term("@list", ["added"])
-      |> assert_dropped(@signed_dataset, ~s(Free-floating list is dropped: ["added"]))
+      |> assert_dropped(
+        @signed_dataset,
+        {:free_floating_list, %{value: %{"@list" => ["added"]}}},
+        ~s(Free-floating list is dropped: ["added"])
+      )
+    end
+
+    # The ActivityStreams context maps the vocabulary to blank nodes in this way.
+    test "a term that is not defined under a vocabulary mapping of blank nodes" do
+      @signed
+      |> Map.put("@context", [@context, %{"@vocab" => "_:"}])
+      |> Map.put("summary", "added")
+      |> assert_dropped(
+        @signed_dataset,
+        {:blank_node_predicate, %{property: "_:summary"}},
+        ~s(Property "_:summary" is a blank node and is dropped)
+      )
     end
   end
 
   describe "expansion" do
     test "a property that does not expand to an IRI" do
-      input = Map.put(@signed, "summary", "added")
-
-      assert JSON.LD.expand(input) == JSON.LD.expand(@signed)
-
-      assert_raise_json_ld_error "safe mode",
-                                 ~s(Property "summary" does not expand to an IRI and is dropped, with its value),
-                                 fn -> JSON.LD.expand(input, safe: true) end
+      @signed
+      |> Map.put("summary", "added")
+      |> assert_dropped_in_expansion(
+        JSON.LD.expand(@signed),
+        {:invalid_property, %{property: "summary", expanded_property: "summary"}},
+        ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
+      )
     end
 
     test "a term that the context maps to null" do
-      input = %{"@context" => %{"summary" => nil}, "summary" => "added"}
-
-      assert JSON.LD.expand(input) == []
-
-      assert_raise_json_ld_error "safe mode",
-                                 ~s(Property "summary" does not expand to an IRI and is dropped, with its value),
-                                 fn -> JSON.LD.expand(input, safe: true) end
+      assert_dropped_in_expansion(
+        %{"@context" => %{"summary" => nil}, "summary" => "added"},
+        [],
+        {:invalid_property, %{property: "summary", expanded_property: nil}},
+        ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
+      )
     end
 
     test "a free-floating scalar" do
+      drop = {:free_floating_scalar, %{value: "added"}}
       message = ~s(Free-floating scalar "added" is dropped)
 
-      assert_dropped_in_expansion(["added"], [], message)
-      assert_dropped_in_expansion(%{"@graph" => ["added"]}, [], message)
-      assert_dropped_in_expansion(%{"@included" => ["added"]}, [%{"@included" => []}], message)
-      assert_dropped_in_expansion(%{"@graph" => [1]}, [], "Free-floating scalar 1 is dropped")
+      assert_dropped_in_expansion(["added"], [], drop, message)
+      assert_dropped_in_expansion(%{"@graph" => ["added"]}, [], drop, message)
+
+      assert_dropped_in_expansion(
+        %{"@included" => ["added"]},
+        [%{"@included" => []}],
+        drop,
+        message
+      )
+
+      assert_dropped_in_expansion(
+        %{"@graph" => [1]},
+        [],
+        {:free_floating_scalar, %{value: 1}},
+        "Free-floating scalar 1 is dropped"
+      )
     end
 
     test "a free-floating list" do
-      assert_dropped_in_expansion(
-        %{"@list" => ["added"]},
-        [],
-        ~s(Free-floating list is dropped: ["added"])
-      )
+      drop = {:free_floating_list, %{value: %{"@list" => ["added"]}}}
+      message = ~s(Free-floating list is dropped: ["added"])
 
-      assert_dropped_in_expansion(
-        %{"@graph" => [%{"@list" => ["added"]}]},
-        [],
-        ~s(Free-floating list is dropped: ["added"])
-      )
+      assert_dropped_in_expansion(%{"@list" => ["added"]}, [], drop, message)
+      assert_dropped_in_expansion(%{"@graph" => [%{"@list" => ["added"]}]}, [], drop, message)
     end
 
     test "a free-floating value object" do
       assert_dropped_in_expansion(
         %{"@graph" => [%{"@value" => "added"}]},
         [],
+        {:free_floating_value, %{value: %{"@value" => "added"}}},
         ~s(Free-floating value is dropped: %{"@value" => "added"})
       )
     end
 
     test "a free-floating node object with only @id" do
+      input = %{"@id" => "http://example.com/added"}
+      drop = {:free_floating_node, %{value: input}}
+
       message =
         ~s(Free-floating node object with only @id is dropped: %{"@id" => "http://example.com/added"})
 
-      input = %{"@id" => "http://example.com/added"}
+      assert_dropped_in_expansion(input, [], drop, message)
+      assert_dropped_in_expansion(%{"@graph" => [input]}, [], drop, message)
 
-      assert_dropped_in_expansion(input, [], message)
-      assert_dropped_in_expansion(%{"@graph" => [input]}, [], message)
-      assert_dropped_in_expansion(%{"@included" => [input]}, [%{"@included" => []}], message)
+      assert_dropped_in_expansion(
+        %{"@included" => [input]},
+        [%{"@included" => []}],
+        drop,
+        message
+      )
     end
 
     test "an object with only @language" do
       assert_dropped_in_expansion(
         %{"http://example.com/p" => %{"@language" => "en"}},
         [],
+        {:object_with_only_language, %{value: %{"@language" => "en"}}},
         ~s(Object with only @language is dropped: %{"@language" => "en"})
       )
     end
@@ -247,12 +400,14 @@ defmodule JSON.LD.SafeModeTest do
       assert_dropped_in_expansion(
         %{"http://example.com/p" => %{"@value" => nil, "@language" => "en"}},
         [],
+        {:null_value, %{value: %{"@value" => nil, "@language" => "en"}}},
         ~s(Value object without a value is dropped: %{"@language" => "en", "@value" => nil})
       )
 
       assert_dropped_in_expansion(
         %{"http://example.com/p" => %{"@value" => nil, "@type" => "http://example.com/t"}},
         [],
+        {:null_value, %{value: %{"@value" => nil, "@type" => "http://example.com/t"}}},
         ~s(Value object without a value is dropped: %{"@type" => "http://example.com/t", "@value" => nil})
       )
     end
@@ -266,12 +421,14 @@ defmodule JSON.LD.SafeModeTest do
       assert_dropped_in_expansion(
         %{"@context" => context, "label" => %{"en" => "label", "de" => nil}},
         [%{"http://example.com/label" => [%{"@value" => "label", "@language" => "en"}]}],
+        {:map_key_without_value, %{key: "de", property: "label"}},
         ~s(Key "de" of the map "label" has no value and is dropped)
       )
 
       assert_dropped_in_expansion(
         %{"@context" => context, "indexed" => %{"a" => "value", "b" => []}},
         [%{"http://example.com/indexed" => [%{"@value" => "value", "@index" => "a"}]}],
+        {:map_key_without_value, %{key: "b", property: "indexed"}},
         ~s(Key "b" of the map "indexed" has no value and is dropped)
       )
     end
@@ -280,12 +437,14 @@ defmodule JSON.LD.SafeModeTest do
       assert_dropped_in_expansion(
         %{"@context" => %{"summary" => "@vocab"}, "summary" => "added"},
         [%{"@vocab" => nil}],
+        {:unprocessed_keyword, %{keyword: "@vocab", value: "added"}},
         ~s(Keyword @vocab is not processed here and its value is dropped: "added")
       )
 
       assert_dropped_in_expansion(
         %{"@id" => "http://example.com/s", "@default" => "added"},
         [%{"@id" => "http://example.com/s", "@default" => nil}],
+        {:unprocessed_keyword, %{keyword: "@default", value: "added"}},
         ~s(Keyword @default is not processed here and its value is dropped: "added")
       )
     end
@@ -304,6 +463,7 @@ defmodule JSON.LD.SafeModeTest do
             %{}
           ] do
         assert JSON.LD.expand(input, safe: true) == JSON.LD.expand(input)
+        assert handled(&JSON.LD.expand(input, safe: &1)) == {JSON.LD.expand(input), []}
       end
 
       assert JSON.LD.expand(%{"http://example.com/p" => []}, safe: true) ==
@@ -312,9 +472,12 @@ defmodule JSON.LD.SafeModeTest do
   end
 
   describe "conversion to RDF" do
+    @node_without_statement {:node_without_statement, %{subject: "http://example.com/s"}}
+
     test "a graph name that is not a valid IRI" do
       # The node with the name of the graph is dropped too. It lies in a graph that is
-      # processed after the misnamed one, so that the graph name is reported first.
+      # processed after the misnamed one, so that the graph name is reported first. Its
+      # own graph is left empty, and with it the node that names this graph.
       %{
         "@id" => "http://example.com/z",
         "@graph" => [
@@ -326,6 +489,11 @@ defmodule JSON.LD.SafeModeTest do
       }
       |> assert_dropped(
         Dataset.new(),
+        [
+          {:relative_graph_reference, %{graph: "http://example.com/a b"}},
+          {:relative_subject_reference, %{subject: "http://example.com/a b"}},
+          {:node_without_statement, %{subject: "http://example.com/z"}}
+        ],
         ~s(Graph "http://example.com/a b" is not a valid IRI and is dropped)
       )
     end
@@ -334,6 +502,7 @@ defmodule JSON.LD.SafeModeTest do
       %{"@id" => "http://example.com/a b", "http://example.com/p" => "o"}
       |> assert_dropped(
         Dataset.new(),
+        {:relative_subject_reference, %{subject: "http://example.com/a b"}},
         ~s(Node "http://example.com/a b" is not a valid IRI and is dropped)
       )
     end
@@ -345,36 +514,63 @@ defmodule JSON.LD.SafeModeTest do
       }
       |> assert_dropped(
         Dataset.new({~I<http://example.com/s>, RDF.type(), ~I<http://example.com/T>}),
+        {:relative_type_reference,
+         %{subject: "http://example.com/s", types: ["http://example.com/a b"]}},
         ~s(A type of "http://example.com/s" is not a valid IRI and is dropped)
       )
     end
+
+    # In the following tests the dropped data is all the node has, so that the node is
+    # left without a statement, which is a drop of its own.
 
     test "a property that is not a valid IRI" do
       %{"@id" => "http://example.com/s", "http://example.com/a b" => "o"}
       |> assert_dropped(
         Dataset.new(),
+        [
+          {:relative_predicate_reference, %{property: "http://example.com/a b"}},
+          @node_without_statement
+        ],
         ~s(Property "http://example.com/a b" is not a valid IRI and is dropped)
       )
     end
 
-    test "a value with a language tag that is not well-formed" do
-      %{
-        "@id" => "http://example.com/s",
-        "http://example.com/p" => %{"@value" => "o", "@language" => "not a language tag"}
-      }
+    test "a node reference that is not a valid IRI" do
+      value = %{"@id" => "http://example.com/z z"}
+
+      # The node map has an entry for the node that is referred to, which is dropped too.
+      %{"@id" => "http://example.com/s", "http://example.com/p" => value}
       |> assert_dropped(
         Dataset.new(),
+        [
+          {:relative_object_reference,
+           %{subject: "http://example.com/s", property: "http://example.com/p", value: value}},
+          {:relative_subject_reference, %{subject: "http://example.com/z z"}},
+          @node_without_statement
+        ],
+        ~s(A value of "http://example.com/p" on "http://example.com/s" is not valid and is dropped)
+      )
+    end
+
+    test "a value with a language tag that is not well-formed" do
+      value = %{"@value" => "o", "@language" => "not a language tag"}
+
+      %{"@id" => "http://example.com/s", "http://example.com/p" => value}
+      |> assert_dropped(
+        Dataset.new(),
+        [
+          {:invalid_language_value,
+           %{subject: "http://example.com/s", property: "http://example.com/p", value: value}},
+          @node_without_statement
+        ],
         ~s(A value of "http://example.com/p" on "http://example.com/s" is not valid and is dropped)
       )
     end
 
     test "a list item with a language tag that is not well-formed" do
-      %{
-        "@id" => "http://example.com/s",
-        "http://example.com/p" => %{
-          "@list" => ["first", %{"@value" => "o", "@language" => "not a language tag"}]
-        }
-      }
+      item = %{"@value" => "o", "@language" => "not a language tag"}
+
+      %{"@id" => "http://example.com/s", "http://example.com/p" => %{"@list" => ["first", item]}}
       |> assert_dropped(
         Dataset.new([
           {~I<http://example.com/s>, ~I<http://example.com/p>, ~B<b0>},
@@ -382,55 +578,73 @@ defmodule JSON.LD.SafeModeTest do
           {~B<b0>, RDF.rest(), ~B<b1>},
           {~B<b1>, RDF.rest(), RDF.nil()}
         ]),
+        {:invalid_language_value, %{value: item}},
         ~s(A list item is not valid and is dropped: %{"@language" => "not a language tag", "@value" => "o"})
       )
     end
 
+    test "a list item that refers to a node whose identifier is not a valid IRI" do
+      item = %{"@id" => "http://example.com/z z"}
+
+      %{"@id" => "http://example.com/s", "http://example.com/p" => %{"@list" => [item]}}
+      |> assert_dropped(
+        Dataset.new([
+          {~I<http://example.com/s>, ~I<http://example.com/p>, ~B<b0>},
+          {~B<b0>, RDF.rest(), RDF.nil()}
+        ]),
+        [
+          {:relative_object_reference, %{value: item}},
+          {:relative_subject_reference, %{subject: "http://example.com/z z"}}
+        ],
+        ~s(A list item is not valid and is dropped: %{"@id" => "http://example.com/z z"})
+      )
+    end
+
     test "a base direction when the :rdf_direction option is not set" do
-      input = %{
-        "@id" => "http://example.com/s",
-        "http://example.com/p" => %{"@value" => "o", "@language" => "ar", "@direction" => "rtl"}
-      }
+      value = %{"@value" => "o", "@language" => "ar", "@direction" => "rtl"}
+      input = %{"@id" => "http://example.com/s", "http://example.com/p" => value}
 
       assert_dropped(
         input,
         Dataset.new({~I<http://example.com/s>, ~I<http://example.com/p>, ~L"o"ar}),
+        {:rdf_direction_not_set, %{value: value}},
         "The base direction of a value is dropped, as the :rdf_direction option is not set: " <>
           ~s(%{"@direction" => "rtl", "@language" => "ar", "@value" => "o"})
       )
 
-      assert JSON.LD.to_rdf(input, rdf_direction: "i18n-datatype", safe: true) ==
-               Dataset.new(
-                 {~I<http://example.com/s>, ~I<http://example.com/p>,
-                  RDF.literal("o", datatype: "https://www.w3.org/ns/i18n#ar_rtl")}
-               )
+      expected =
+        Dataset.new(
+          {~I<http://example.com/s>, ~I<http://example.com/p>,
+           RDF.literal("o", datatype: "https://www.w3.org/ns/i18n#ar_rtl")}
+        )
+
+      assert JSON.LD.to_rdf(input, rdf_direction: "i18n-datatype", safe: true) == expected
+
+      assert handled(&JSON.LD.to_rdf(input, rdf_direction: "i18n-datatype", safe: &1)) ==
+               {expected, []}
     end
 
     test "a blank node as property" do
       input = %{"@id" => "http://example.com/s", "_:p" => "o"}
+      # the identifier of the document, not the one it is relabelled to
+      drops = [{:blank_node_predicate, %{property: "_:p"}}, @node_without_statement]
+      message = ~s(Property "_:p" is a blank node and is dropped)
 
-      assert_dropped(
-        input,
-        Dataset.new(),
-        ~s(Property "_:b0" is a blank node and is dropped, as the :produce_generalized_rdf option is false),
-        produce_generalized_rdf: false
-      )
+      assert_dropped(input, Dataset.new(), drops, message, produce_generalized_rdf: false)
 
       # generalized RDF is not supported, so that the property is dropped in any case
-      assert_dropped(
-        input,
-        Dataset.new(),
-        ~s(Property "_:b0" is not a valid IRI and is dropped)
-      )
+      assert_dropped(input, Dataset.new(), drops, message)
     end
 
     test "a node that is not part of any statement" do
-      message = ~s(Node "http://example.com/added" is not part of any statement and is dropped)
-
       for entry <- [%{"@type" => []}, %{"http://example.com/p" => []}, %{"@graph" => []}] do
-        %{"@id" => "http://example.com/added"}
+        %{"@id" => "http://example.com/s"}
         |> Map.merge(entry)
-        |> assert_dropped(Dataset.new(), message)
+        |> assert_dropped(
+          Dataset.new(),
+          @node_without_statement,
+          ~s(Node "http://example.com/s" is not part of any statement and is dropped)
+        )
       end
     end
 
@@ -442,6 +656,7 @@ defmodule JSON.LD.SafeModeTest do
       }
       |> assert_dropped(
         Dataset.new({~I<http://example.com/s>, ~I<http://example.com/p>, ~B<b0>}),
+        {:node_without_statement, %{subject: "http://example.com/added"}},
         ~s(Node "http://example.com/added" is not part of any statement and is dropped)
       )
     end
@@ -461,28 +676,40 @@ defmodule JSON.LD.SafeModeTest do
       }
 
       assert JSON.LD.to_rdf(input, safe: true) == JSON.LD.to_rdf(input)
+      assert handled(&JSON.LD.to_rdf(input, safe: &1)) == {JSON.LD.to_rdf(input), []}
       assert JSON.LD.to_rdf(input) |> Dataset.statement_count() == 4
     end
   end
 
   describe "reader functions" do
+    @invalid_property_error %JSON.LD.Error{
+      code: "safe mode",
+      message: ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
+    }
+
     test "return the error" do
       input = Jason.encode!(Map.put(@signed, "summary", "added"))
 
       assert JSON.LD.read_string(input) == {:ok, @signed_dataset}
+      assert JSON.LD.read_string(input, safe: true) == {:error, @invalid_property_error}
+    end
 
-      assert JSON.LD.read_string(input, safe: true) ==
-               {:error,
-                safe_mode_error(
-                  ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
-                )}
+    test "return the error a handler raises with JSON.LD.SafeMode.fail/2" do
+      input = Jason.encode!(Map.put(@signed, "summary", "added"))
+
+      assert JSON.LD.read_string(input, safe: &JSON.LD.SafeMode.fail/2) ==
+               {:error, @invalid_property_error}
     end
 
     test "return the error for a document consisting of a scalar" do
       assert JSON.LD.read_string(~s("added")) == {:ok, Dataset.new()}
 
       assert JSON.LD.read_string(~s("added"), safe: true) ==
-               {:error, safe_mode_error(~s(Free-floating scalar "added" is dropped))}
+               {:error,
+                %JSON.LD.Error{
+                  code: "safe mode",
+                  message: ~s(Free-floating scalar "added" is dropped)
+                }}
     end
 
     test "raise the error in their bang variant" do

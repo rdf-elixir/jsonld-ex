@@ -27,7 +27,8 @@ defmodule JSON.LD.Options do
 
   - `:safe` - When set to `true`, processing fails with a `JSON.LD.Error` with code
     `safe mode` wherever the algorithms would otherwise drop data of the input without an
-    error (default: `false`). See the section on safe mode below.
+    error (default: `false`). A function is called in these places instead and decides
+    itself. See the section on safe mode below.
 
   ## Safe mode
 
@@ -74,8 +75,15 @@ defmodule JSON.LD.Options do
   Safe mode asserts that the RDF stands for all of the document, not that the document
   says what the RDF says. The context is part of the input: one that swaps the definitions
   of two terms turns a document into a different one with the same RDF. An application
-  that verifies a signature over the RDF should go on with the RDF, or with the result of
-  compacting it with a context of its own, and not with the document as it was received.
+  that verifies a signature over the RDF should go on with the RDF, or with what
+  `JSON.LD.from_rdf/2` and a compaction with a context of its own make of it, and not
+  with the document as it was received.
+
+  ### Handlers
+
+  With a function as the value of the option, processing does not fail in these places.
+  The function is called with what is dropped and decides itself whether processing goes
+  on. See `JSON.LD.SafeMode` for the handlers and the codes they are called with.
 
   ## Limitations
 
@@ -124,7 +132,7 @@ defmodule JSON.LD.Options do
           processing_mode: String.t(),
           lowercase_language: boolean,
           warn: warn_method(),
-          safe: boolean
+          safe: boolean | JSON.LD.SafeMode.handler()
         }
 
   @type convertible :: t | keyword | Enum.t()
@@ -170,12 +178,14 @@ defmodule JSON.LD.Options do
     {processor_options, other_options}
   end
 
-  # Anything but `true` would otherwise switch safe mode off without a word.
-  defp validate!(%__MODULE__{safe: safe} = options) when is_boolean(safe), do: options
+  # Any other value would otherwise switch safe mode off without a word.
+  defp validate!(%__MODULE__{safe: safe} = options)
+       when is_boolean(safe) or is_function(safe, 2),
+       do: options
 
   defp validate!(%__MODULE__{safe: safe}) do
     raise ArgumentError,
-          "Invalid value for the :safe option, expected a boolean: #{inspect(safe)}"
+          "Invalid value for the :safe option, expected a boolean or a function of arity 2: #{inspect(safe)}"
   end
 
   @spec set_base(t, IRI.coercible()) :: t

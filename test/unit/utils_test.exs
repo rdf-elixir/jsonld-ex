@@ -19,15 +19,27 @@ defmodule JSON.LD.UtilsTest do
   end
 
   describe "lossy" do
-    test "raises in safe mode" do
-      assert_raise JSON.LD.Error, "safe mode: Something is dropped", fn ->
-        lossy("Something is dropped", %JSON.LD.Options{safe: true})
-      end
+    test "raises the error of the drop with safe: true" do
+      assert catch_error(lossy(:free_floating_scalar, %{value: 1}, %JSON.LD.Options{safe: true})) ==
+               %JSON.LD.Error{
+                 code: "safe mode",
+                 message: "Free-floating scalar 1 is dropped"
+               }
     end
 
-    test "does nothing and does not build the message without safe mode" do
-      assert lossy(send(self(), :message_built), %JSON.LD.Options{}) == :ok
-      refute_received :message_built
+    test "calls a handler with the drop and goes on" do
+      handler = fn code, details -> send(self(), {code, details}) end
+
+      assert lossy(:free_floating_scalar, %{value: 1}, %JSON.LD.Options{safe: handler}) == :ok
+      assert_received {:free_floating_scalar, %{value: 1}}
+    end
+
+    test "does nothing and builds neither the code nor the details without the option" do
+      assert lossy(send(self(), :code_built), send(self(), :details_built), %JSON.LD.Options{}) ==
+               :ok
+
+      refute_received :code_built
+      refute_received :details_built
     end
   end
 end

@@ -142,15 +142,24 @@ defmodule JSON.LD.Utils do
   @doc """
   Marks a place where the algorithms drop data of the input without an error.
 
-  Raises in safe mode (`safe: true`) and does nothing otherwise, as the specification says.
-  A macro, so that the message is built in safe mode only.
+  Does nothing without the `:safe` option, as the specification says. With `safe: true` it
+  fails with `JSON.LD.SafeMode.fail/2`, and with a handler it calls the handler and
+  goes on. A macro, so that the code and the details are built only when the option is
+  set.
   """
-  defmacro lossy(message, options) do
-    # generated: a call site that has matched on `safe: true` already makes the last clause dead
+  defmacro lossy(code, details, options) do
+    # generated: a call site that has matched on the value of `:safe` already makes clauses dead
     quote generated: true do
       case unquote(options) do
-        %JSON.LD.Options{safe: true} -> raise JSON.LD.Error.safe_mode(unquote(message))
-        _ -> :ok
+        %JSON.LD.Options{safe: false} ->
+          :ok
+
+        %JSON.LD.Options{safe: true} ->
+          JSON.LD.SafeMode.fail(unquote(code), unquote(details))
+
+        %JSON.LD.Options{safe: handler} ->
+          handler.(unquote(code), unquote(details))
+          :ok
       end
     end
   end
