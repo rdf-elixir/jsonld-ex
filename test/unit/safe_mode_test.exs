@@ -119,7 +119,7 @@ defmodule JSON.LD.SafeModeTest do
     @invalid_property {:invalid_property, %{property: "summary", expanded_property: "summary"}}
 
     test "is called with every drop in the order of processing, which goes on" do
-      assert handled(&JSON.LD.to_rdf(@added, safe: &1)) ==
+      assert handled(&JSON.LD.to_rdf(@added, warn: :ignore, safe: &1)) ==
                {@signed_dataset,
                 [
                   {:blank_node_predicate, %{property: "_:b", path: ["_:b"]}},
@@ -156,7 +156,7 @@ defmodule JSON.LD.SafeModeTest do
 
       assert JSON.LD.to_rdf(Map.put(@signed, "_:b", "added"), safe: handler) == @signed_dataset
 
-      assert catch_error(JSON.LD.to_rdf(@added, safe: handler)) ==
+      assert catch_error(JSON.LD.to_rdf(@added, warn: :ignore, safe: handler)) ==
                safe_mode_error(
                  ~s(Property "summary" does not expand to an IRI and is dropped, with its value)
                )
@@ -164,7 +164,10 @@ defmodule JSON.LD.SafeModeTest do
 
     test "ends processing with the exception it raises" do
       assert_raise RuntimeError, "blank_node_predicate", fn ->
-        JSON.LD.to_rdf(@added, safe: fn code, _details -> raise to_string(code) end)
+        JSON.LD.to_rdf(@added,
+          warn: :ignore,
+          safe: fn code, _details -> raise to_string(code) end
+        )
       end
     end
   end
