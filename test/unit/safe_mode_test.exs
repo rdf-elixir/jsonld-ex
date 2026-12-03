@@ -122,8 +122,8 @@ defmodule JSON.LD.SafeModeTest do
       assert handled(&JSON.LD.to_rdf(@added, safe: &1)) ==
                {@signed_dataset,
                 [
+                  {:blank_node_predicate, %{property: "_:b", path: ["_:b"]}},
                   @invalid_property,
-                  {:blank_node_predicate, %{property: "_:b"}},
                   {:invalid_language_value,
                    %{
                      subject: "https://example.com/a",
@@ -163,9 +163,64 @@ defmodule JSON.LD.SafeModeTest do
     end
 
     test "ends processing with the exception it raises" do
-      assert_raise RuntimeError, "invalid_property", fn ->
+      assert_raise RuntimeError, "blank_node_predicate", fn ->
         JSON.LD.to_rdf(@added, safe: fn code, _details -> raise to_string(code) end)
       end
+    end
+  end
+
+  # A caller that goes on with the document as received can take out what is not signed,
+  # where it is, by the path.
+  describe "the path of a blank node as property" do
+    @vocab_context Map.merge(@context, %{
+                     "@vocab" => "_:",
+                     "object" => "https://example.com/ns#object",
+                     "tag" => "https://example.com/ns#tag",
+                     "items" => %{"@id" => "https://example.com/ns#items", "@container" => "@index"},
+                     "meta" => "@nest"
+                   })
+
+    @nested @signed
+            |> Map.put("@context", @vocab_context)
+            |> Map.put("nickname", "added")
+            |> Map.put("object", %{
+              "@id" => "https://example.com/o",
+              "tag" => [%{"name" => "tag"}, %{"name" => "tag", "nickname" => "added"}]
+            })
+
+    test "leads from the top of the document to the key, through objects and arrays" do
+      assert {_, drops} = handled(&JSON.LD.to_rdf(@nested, safe: &1))
+
+      assert drops == [
+               {:blank_node_predicate, %{property: "_:nickname", path: ["nickname"]}},
+               {:blank_node_predicate,
+                %{property: "_:nickname", path: ["object", "tag", 1, "nickname"]}}
+             ]
+    end
+
+    test "goes through the keys of a map and through a nest" do
+      input =
+        @signed
+        |> Map.put("@context", @vocab_context)
+        |> Map.put("items", %{"first" => %{"name" => "item", "nickname" => "added"}})
+        |> Map.put("meta", %{"nickname" => "added"})
+
+      assert {_, drops} = handled(&JSON.LD.to_rdf(input, safe: &1))
+
+      assert Enum.sort(drops) == [
+               {:blank_node_predicate, %{property: "_:nickname", path: ["items", "first", "nickname"]}},
+               {:blank_node_predicate, %{property: "_:nickname", path: ["meta", "nickname"]}}
+             ]
+    end
+
+    test "is not reported by the expansion alone, which keeps the property" do
+      assert {expanded, []} = handled(&JSON.LD.expand(@nested, safe: &1))
+      assert [%{"_:nickname" => _}] = expanded
+    end
+
+    test "leaves safe: true as it was" do
+      assert catch_error(JSON.LD.to_rdf(@nested, safe: true)) ==
+               safe_mode_error(~s(Property "_:nickname" is a blank node and is dropped))
     end
   end
 
@@ -304,7 +359,7 @@ defmodule JSON.LD.SafeModeTest do
       |> Map.put("summary", "added")
       |> assert_dropped(
         @signed_dataset,
-        {:blank_node_predicate, %{property: "_:summary"}},
+        {:blank_node_predicate, %{property: "_:summary", path: ["summary"]}},
         ~s(Property "_:summary" is a blank node and is dropped)
       )
     end
@@ -627,7 +682,7 @@ defmodule JSON.LD.SafeModeTest do
     test "a blank node as property" do
       input = %{"@id" => "http://example.com/s", "_:p" => "o"}
       # the identifier of the document, not the one it is relabelled to
-      drops = [{:blank_node_predicate, %{property: "_:p"}}, @node_without_statement]
+      drops = [{:blank_node_predicate, %{property: "_:p", path: ["_:p"]}}, @node_without_statement]
       message = ~s(Property "_:p" is a blank node and is dropped)
 
       assert_dropped(input, Dataset.new(), drops, message, produce_generalized_rdf: false)

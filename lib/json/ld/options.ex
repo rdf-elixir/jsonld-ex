@@ -70,7 +70,8 @@ defmodule JSON.LD.Options do
 
   Give the option to the function that receives the original document. In
   `doc |> JSON.LD.expand() |> JSON.LD.to_rdf(safe: true)` the expansion has dropped its
-  share already, when the conversion to RDF checks the rest.
+  share already, when the conversion to RDF checks the rest. The paths a handler gets lead
+  into what the function received, too.
 
   Safe mode asserts that the RDF stands for all of the document, not that the document
   says what the RDF says. The context is part of the input: one that swaps the definitions

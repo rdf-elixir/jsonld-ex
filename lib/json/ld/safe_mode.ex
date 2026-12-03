@@ -40,7 +40,7 @@ defmodule JSON.LD.SafeMode do
   | `:relative_subject_reference` | a node identifier that is not a valid IRI | `:subject` |
   | `:relative_type_reference` | the types of a node that are not valid IRIs | `:subject`, `:types` |
   | `:relative_predicate_reference` | a property that is not a valid IRI | `:property` |
-  | `:blank_node_predicate` | a blank node as property | `:property`, the identifier as in the expanded input |
+  | `:blank_node_predicate` | a blank node as property | `:property`, the identifier as in the expanded input; `:path`, the keys and array indexes from the top of the input to the property, its own key last |
   | `:relative_object_reference` | a node reference that is not a valid IRI | `:value`, outside of a list also `:subject` and `:property` |
   | `:invalid_language_value` | a value with a language tag that is not well-formed | `:value`, outside of a list also `:subject` and `:property` |
   | `:rdf_direction_not_set` | a base direction, when `:rdf_direction` is not set | `:value` |

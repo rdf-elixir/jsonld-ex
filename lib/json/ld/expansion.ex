@@ -17,6 +17,31 @@ defmodule JSON.LD.Expansion do
     |> Keyword.put_new(:from_map, false)
   end
 
+  # The conversion to RDF drops a blank node as property, and by then it is no longer known
+  # where in the input it was. So when `JSON.LD.Decoder` expands for it in safe mode, it
+  # passes `:blank_node_predicate_path`, the way from the top of the input to what is
+  # expanded (in reverse), and the expansion reports each such property with it.
+  defp at(options, segment) do
+    case options[:blank_node_predicate_path] do
+      nil -> options
+      path -> Keyword.put(options, :blank_node_predicate_path, [segment | path])
+    end
+  end
+
+  # An item of an array of the input is at its index, unless the array was made by the
+  # expansion around a single value.
+  defp at_item(options, index) do
+    if options[:blank_node_predicate_wrapped],
+      do: Keyword.delete(options, :blank_node_predicate_wrapped),
+      else: at(options, index)
+  end
+
+  defp wrapped(options, value) do
+    if options[:blank_node_predicate_path] && not is_list(value),
+      do: Keyword.put(options, :blank_node_predicate_wrapped, true),
+      else: options
+  end
+
   def expand(active_context, active_property, element, options, processor_options) do
     options = init_options(options)
     # 2) If active property is @default, initialize the frameExpansion flag to false
@@ -71,8 +96,11 @@ defmodule JSON.LD.Expansion do
     term_def = active_context.term_defs[active_property]
     container_mapping = term_def && term_def.container_mapping
 
-    Enum.flat_map(element, fn item ->
-      expanded_item = expand(active_context, active_property, item, options, processor_options)
+    element
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {item, index} ->
+      expanded_item =
+        expand(active_context, active_property, item, at_item(options, index), processor_options)
 
       if container_mapping && "@list" in container_mapping && is_list(expanded_item) do
         %{"@list" => expanded_item}
@@ -299,9 +327,20 @@ defmodule JSON.LD.Expansion do
         if key == "@context" do
           {result, nests}
         else
+          options = at(options, key)
+
           # 13.2)
           expanded_property =
             expand_iri(key, active_context, processor_options, false, true)
+
+          if (path = options[:blank_node_predicate_path]) && expanded_property &&
+               blank_node_id?(expanded_property) do
+            lossy(
+              :blank_node_predicate,
+              %{property: expanded_property, path: Enum.reverse(path)},
+              processor_options
+            )
+          end
 
           keyword? = JSON.LD.keyword?(expanded_property)
           # 13.3)
@@ -648,7 +687,10 @@ defmodule JSON.LD.Expansion do
                         key,
                         # 13.8.3.5)
                         List.wrap(index_value),
-                        Keyword.put(options, :from_map, true),
+                        options
+                        |> at(index)
+                        |> wrapped(index_value)
+                        |> Keyword.put(:from_map, true),
                         processor_options
                       )
                       |> map_entry_values(index, key, processor_options)
@@ -815,7 +857,7 @@ defmodule JSON.LD.Expansion do
           active_context
         end
 
-      nested_values =
+      nested =
         case element do
           element when is_map(element) ->
             element[nesting_key]
@@ -823,9 +865,13 @@ defmodule JSON.LD.Expansion do
           element when is_list(element) ->
             Enum.find_value(element, fn {k, v} -> if k == nesting_key, do: v end)
         end
-        |> List.wrap()
 
-      Enum.reduce(nested_values, result, fn nested_value, result ->
+      nest_options = options |> at(nesting_key) |> wrapped(nested)
+
+      nested
+      |> List.wrap()
+      |> Enum.with_index()
+      |> Enum.reduce(result, fn {nested_value, index}, result ->
         if not is_map(nested_value) or
              Enum.any?(nested_value, fn {k, _} ->
                expand_iri(k, nest_context, processor_options, false, true) == "@value"
@@ -842,7 +888,7 @@ defmodule JSON.LD.Expansion do
             type_scoped_context,
             input_type,
             processor_options,
-            options
+            at_item(nest_options, index)
           )
         )
       end)
