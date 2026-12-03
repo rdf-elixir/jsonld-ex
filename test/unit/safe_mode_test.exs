@@ -176,7 +176,10 @@ defmodule JSON.LD.SafeModeTest do
                      "@vocab" => "_:",
                      "object" => "https://example.com/ns#object",
                      "tag" => "https://example.com/ns#tag",
-                     "items" => %{"@id" => "https://example.com/ns#items", "@container" => "@index"},
+                     "items" => %{
+                       "@id" => "https://example.com/ns#items",
+                       "@container" => "@index"
+                     },
                      "meta" => "@nest"
                    })
 
@@ -208,9 +211,41 @@ defmodule JSON.LD.SafeModeTest do
       assert {_, drops} = handled(&JSON.LD.to_rdf(input, safe: &1))
 
       assert Enum.sort(drops) == [
-               {:blank_node_predicate, %{property: "_:nickname", path: ["items", "first", "nickname"]}},
+               {:blank_node_predicate,
+                %{property: "_:nickname", path: ["items", "first", "nickname"]}},
                {:blank_node_predicate, %{property: "_:nickname", path: ["meta", "nickname"]}}
              ]
+    end
+
+    # The index property is expanded where the map is, with a `@vocab` that can differ
+    # from the one its term was defined with.
+    test "leads to the key of a map whose index property is a blank node" do
+      context = [
+        Map.merge(@context, %{
+          "@vocab" => "https://example.com/ns#",
+          "items" => %{"@container" => "@index", "@index" => "nickname"}
+        }),
+        %{"@vocab" => "_:"}
+      ]
+
+      @signed
+      |> Map.put("@context", context)
+      |> Map.put("items", %{"added" => %{"@id" => "https://example.com/o"}})
+      |> assert_dropped(
+        Dataset.add(
+          @signed_dataset,
+          {~I<https://example.com/a>, ~I<https://example.com/ns#items>, ~I<https://example.com/o>}
+        ),
+        {:blank_node_predicate, %{property: "_:nickname", path: ["items", "added"]}},
+        ~s(Property "_:nickname" is a blank node and is dropped)
+      )
+    end
+
+    test "is not reported for a key with a null value, which is not a property" do
+      input = @signed |> Map.put("@context", @vocab_context) |> Map.put("nickname", nil)
+
+      assert handled(&JSON.LD.to_rdf(input, safe: &1)) == {@signed_dataset, []}
+      assert JSON.LD.to_rdf(input, safe: true) == @signed_dataset
     end
 
     test "is not reported by the expansion alone, which keeps the property" do
@@ -682,7 +717,11 @@ defmodule JSON.LD.SafeModeTest do
     test "a blank node as property" do
       input = %{"@id" => "http://example.com/s", "_:p" => "o"}
       # the identifier of the document, not the one it is relabelled to
-      drops = [{:blank_node_predicate, %{property: "_:p", path: ["_:p"]}}, @node_without_statement]
+      drops = [
+        {:blank_node_predicate, %{property: "_:p", path: ["_:p"]}},
+        @node_without_statement
+      ]
+
       message = ~s(Property "_:p" is a blank node and is dropped)
 
       assert_dropped(input, Dataset.new(), drops, message, produce_generalized_rdf: false)

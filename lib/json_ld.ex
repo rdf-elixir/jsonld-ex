@@ -100,14 +100,18 @@ defmodule JSON.LD do
     expand(input, options, processor_options)
   end
 
-  defp expand(%IRI{} = iri, options, processor_options),
+  @doc !"""
+       The entry for callers that hold the processor options and have options of their own
+       for the expansion algorithm, like the decoder.
+       """
+  def expand(%IRI{} = iri, options, processor_options),
     do: iri |> IRI.to_string() |> expand(options, processor_options)
 
-  defp expand(url, options, processor_options) when is_binary(url) do
+  def expand(url, options, processor_options) when is_binary(url) do
     url |> load_document(processor_options) |> expand(options, processor_options)
   end
 
-  defp expand(%RemoteDocument{} = document, options, processor_options) do
+  def expand(%RemoteDocument{} = document, options, processor_options) do
     %{
       Context.new()
       | base_iri: processor_options.base || document.document_url,
@@ -120,7 +124,7 @@ defmodule JSON.LD do
     )
   end
 
-  defp expand(input, options, processor_options),
+  def expand(input, options, processor_options),
     do: expand_parsed(input, options, processor_options)
 
   # The input of `expand/2` takes a string for the IRI of a document to retrieve, as the
@@ -135,7 +139,8 @@ defmodule JSON.LD do
     expand_parsed(document, options, processor_options)
   end
 
-  defp expand_parsed(document, options, processor_options) do
+  @doc false
+  def expand_parsed(document, options, processor_options) do
     processor_options
     |> Context.new()
     |> expand(document, options, processor_options)

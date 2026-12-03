@@ -333,15 +333,6 @@ defmodule JSON.LD.Expansion do
           expanded_property =
             expand_iri(key, active_context, processor_options, false, true)
 
-          if (path = options[:blank_node_predicate_path]) && expanded_property &&
-               blank_node_id?(expanded_property) do
-            lossy(
-              :blank_node_predicate,
-              %{property: expanded_property, path: Enum.reverse(path)},
-              processor_options
-            )
-          end
-
           keyword? = JSON.LD.keyword?(expanded_property)
           # 13.3)
           if expanded_property && (String.contains?(expanded_property, ":") || keyword?) do
@@ -723,6 +714,21 @@ defmodule JSON.LD.Expansion do
                                 true
                               )
 
+                            # The index property is not a key of the input, but the
+                            # conversion to RDF drops it like one, with the key of the map
+                            # as its value.
+                            if (path = options[:blank_node_predicate_path]) &&
+                                 blank_node_id?(expanded_index_key) do
+                              lossy(
+                                :blank_node_predicate,
+                                %{
+                                  property: expanded_index_key,
+                                  path: Enum.reverse([index | path])
+                                },
+                                processor_options
+                              )
+                            end
+
                             item =
                               Map.update(
                                 item,
@@ -775,6 +781,17 @@ defmodule JSON.LD.Expansion do
               if is_nil(expanded_value) do
                 {result, nests}
               else
+                # Only here: a key with a null value is dropped above and never becomes a
+                # property.
+                if (path = options[:blank_node_predicate_path]) &&
+                     blank_node_id?(expanded_property) do
+                  lossy(
+                    :blank_node_predicate,
+                    %{property: expanded_property, path: Enum.reverse(path)},
+                    processor_options
+                  )
+                end
+
                 # 13.11)
                 expanded_value =
                   if "@list" in container_mapping and not list?(expanded_value) do

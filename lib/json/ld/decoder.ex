@@ -39,20 +39,14 @@ defmodule JSON.LD.Decoder do
     options = Options.new(options)
 
     input
-    |> JSON.LD.expand(expansion_options(options))
+    |> JSON.LD.expand(expansion_options(options), %{options | ordered: false})
     |> expanded_to_rdf(options)
   end
 
   # A blank node as property is dropped below, where it is no longer known where in the
   # input it was. In safe mode the expansion reports it instead, with the path to it.
-  defp expansion_options(%Options{safe: false} = options), do: %{options | ordered: false}
-
-  defp expansion_options(options) do
-    [
-      {:blank_node_predicate_path, []}
-      | options |> Map.from_struct() |> Map.put(:ordered, false) |> Map.to_list()
-    ]
-  end
+  defp expansion_options(%Options{safe: false}), do: []
+  defp expansion_options(_options), do: [blank_node_predicate_path: []]
 
   # The parsed JSON text bypasses the input dispatch of `JSON.LD.expand/2`, which would
   # take a document consisting of a string for the IRI of a remote document.
@@ -60,7 +54,7 @@ defmodule JSON.LD.Decoder do
     options = Options.new(options)
 
     json_ld_object
-    |> JSON.LD.expand_parsed(expansion_options(options))
+    |> JSON.LD.expand_parsed(expansion_options(options), %{options | ordered: false})
     |> expanded_to_rdf(options)
   end
 
@@ -125,14 +119,15 @@ defmodule JSON.LD.Decoder do
                   JSON.LD.keyword?(property) ->
                     rdf_graph
 
-                  # 1.3.2.3), reported by the expansion
+                  # 1.3.2.3) No `lossy` here: the expansion reports a blank node property, with
+                  # its path
                   not options.produce_generalized_rdf and blank_node_id?(property) ->
                     rdf_graph
 
                   # 1.3.2.4)
                   not well_formed_iri?(property) ->
                     # Generalized RDF is not supported: a blank node is dropped here at the
-                    # latest, reported by the expansion.
+                    # latest. No `lossy` for it: the expansion reports it, with its path.
                     if not blank_node_id?(property) do
                       lossy(:relative_predicate_reference, %{property: property}, options)
                     end

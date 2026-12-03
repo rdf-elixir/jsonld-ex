@@ -25,16 +25,6 @@ defmodule JSON.LD.NodeIdentifierMap do
     GenServer.call(pid, {:generate_id, identifier})
   end
 
-  @doc """
-  The identifier of the input for which the given blank node identifier was generated.
-
-  Returns the given identifier, when it was generated without one.
-  """
-  @spec original_identifier(GenServer.server(), String.t()) :: String.t()
-  def original_identifier(pid, blank_node_id) do
-    GenServer.call(pid, {:original_identifier, blank_node_id})
-  end
-
   # Server Callbacks
 
   @spec init(:ok) :: {:ok, map}
@@ -53,14 +43,5 @@ defmodule JSON.LD.NodeIdentifierMap do
 
       {:reply, blank_node_id, %{counter: counter + 1, map: map}}
     end
-  end
-
-  def handle_call({:original_identifier, blank_node_id}, _, %{map: map} = state) do
-    original =
-      Enum.find_value(map, blank_node_id, fn {identifier, generated} ->
-        if generated == blank_node_id, do: identifier
-      end)
-
-    {:reply, original, state}
   end
 end
