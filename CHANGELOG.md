@@ -5,7 +5,7 @@ This project adheres to [Semantic Versioning](http://semver.org/) and
 [Keep a CHANGELOG](http://keepachangelog.com).
 
 
-## Unreleased
+## 1.1.0 - 2026-12-03
 
 Elixir versions < 1.16 are no longer supported.
 
@@ -31,7 +31,7 @@ Elixir versions < 1.16 are no longer supported.
   well-formed into the datatype IRI or compound literal of a value with `@direction` when
   the `:rdf_direction` option is set, instead of dropping the value
 
-[Compare v1.0.1...HEAD](https://github.com/rdf-elixir/jsonld-ex/compare/v1.0.1...HEAD)
+[Compare v1.0.1...v1.1.0](https://github.com/rdf-elixir/jsonld-ex/compare/v1.0.1...v1.1.0)
 
 
 ## 1.0.1 - 2026-03-19
